@@ -38,6 +38,11 @@ VALID_PARAMS: dict[str, dict] = {
         "lookback_days": 20,
         "top_n": 100,
     },
+    "symbols_performance": {"symbols": "AAPL,MSFT,BRK.B", "days": 30},
+    "symbol_price_history": {"symbols": "NVDA,AMD", "days": 365},
+    "symbols_52w_range": {"symbols": "NVDA"},
+    "new_52w_highs_lows": {"index": "sp500", "kind": "low"},
+    "sector_performance": {"index": "all", "days": 30},
 }
 
 
@@ -227,3 +232,61 @@ def test_gics_sectors_count():
 
 def test_index_keys_are_canonical():
     assert set(INDEX_KEYS) == {"sp500", "nasdaq100", "dow30", "all"}
+
+
+# ---- New templates: defaults, direction, symbol lists ----
+
+def test_top_movers_defaults_to_best_and_any_sector():
+    _, bound = render("top_movers_by_period", {"index": "all", "days": 7, "top_n": 5})
+    assert bound == {"index": "all", "direction": "best", "sector": "any"}
+
+
+def test_top_movers_accepts_worst_and_sector():
+    _, bound = render("top_movers_by_period", {
+        "index": "all", "days": 7, "top_n": 5,
+        "direction": "worst", "sector": "Energy",
+    })
+    assert bound["direction"] == "worst" and bound["sector"] == "Energy"
+
+
+def test_top_movers_rejects_unknown_direction():
+    with pytest.raises(TemplateError):
+        render("top_movers_by_period", {
+            "index": "all", "days": 7, "top_n": 5, "direction": "sideways",
+        })
+
+
+@pytest.mark.parametrize("symbols", ["AAPL", "AAPL,MSFT", "BRK.B,BF-B"])
+def test_symbol_lists_accepted(symbols):
+    render("symbols_performance", {"symbols": symbols, "days": 30})
+
+
+@pytest.mark.parametrize("symbols", [
+    "aapl", "AAPL, MSFT", "AAPL,", "AAPL;DROP TABLE x", "",
+    ",".join(["AAPL"] * 21),
+])
+def test_bad_symbol_lists_rejected(symbols):
+    with pytest.raises(TemplateError):
+        render("symbols_performance", {"symbols": symbols, "days": 30})
+
+
+def test_price_history_caps_at_five_symbols():
+    with pytest.raises(TemplateError):
+        render("symbol_price_history", {"symbols": "A,B,C,D,E,F", "days": 30})
+
+
+def test_52w_lows_defaults():
+    sql, bound = render("new_52w_highs_lows", {"index": "dow30", "kind": "high"})
+    assert "INTERVAL '7 days'" in sql and "LIMIT 50" in sql
+    assert bound == {"index": "dow30", "kind": "high"}
+
+
+def test_every_template_chart_hint_names_real_columns():
+    """A bar/line hint must point at columns the SELECT actually returns."""
+    for t in TEMPLATES.values():
+        if t.chart is None or t.chart.kind == "none":
+            continue
+        tail = t.sql.rsplit("SELECT", 1)[1].split("FROM", 1)[0]
+        for col in (t.chart.x, t.chart.y, t.chart.series, t.chart.y_multi):
+            if col:
+                assert col in tail, f"{t.name}: chart column {col!r} not selected"

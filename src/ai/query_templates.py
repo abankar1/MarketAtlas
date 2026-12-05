@@ -55,6 +55,14 @@ GICS_SECTORS: tuple[str, ...] = (
 
 INDEX_KEYS: tuple[str, ...] = ("sp500", "nasdaq100", "dow30", "all")
 
+_TICKER = r"[A-Z][A-Z0-9.\-]{0,9}"
+_SYMBOL_PATTERN = rf"^{_TICKER}$"
+_SYMBOLS_PATTERN = rf"^{_TICKER}(,{_TICKER}){{0,19}}$"
+_SYMBOLS_DESC = (
+    "Comma-separated uppercase tickers, no spaces (e.g. \"NVDA,AMD\"). "
+    "Magnificent 7 = AAPL,MSFT,GOOGL,AMZN,NVDA,META,TSLA"
+)
+
 
 # ----------------------------------------------------------------------------
 # Param specs and template dataclass
@@ -73,12 +81,29 @@ class ParamSpec:
 
 
 @dataclass(frozen=True)
+class ChartHint:
+    """
+    How the Ask AI tab should chart a template's result (see
+    src/dashboard/ask_charts.py). kind is "bar", "line" or "none".
+    For "line", `series` splits rows into one line per value and
+    `y_multi` is plotted instead of `y` when there is more than one series
+    (e.g. % change instead of price, so different prices share an axis).
+    """
+    kind: str
+    x: str = ""
+    y: str = ""
+    series: str = ""
+    y_multi: str = ""
+
+
+@dataclass(frozen=True)
 class QueryTemplate:
     name: str
     description: str
     sql: str
     params: dict[str, ParamSpec] = field(default_factory=dict)
     nl_examples: tuple[str, ...] = ()
+    chart: ChartHint | None = None   # None = let the tab pick from the columns
 
 
 class TemplateError(ValueError):
@@ -107,7 +132,8 @@ _T_SECTOR_MOVERS = QueryTemplate(
     name="sector_movers_with_min_return",
     description=(
         "Stocks in a given GICS sector + index whose adjusted close return "
-        "over the last N days exceeds a threshold."
+        "over the last N days exceeds a stated % threshold (gainers only; "
+        "use top_movers_by_period for decliners or plain rankings)."
     ),
     params={
         "sector":         ParamSpec(str, choices=GICS_SECTORS,
@@ -163,7 +189,7 @@ _T_SYMBOL_AVG_VOLUME = QueryTemplate(
     name="symbol_avg_volume",
     description="Average daily volume for one symbol over the last N days.",
     params={
-        "symbol": ParamSpec(str, pattern=r"^[A-Z][A-Z0-9.\-]{0,9}$",
+        "symbol": ParamSpec(str, pattern=_SYMBOL_PATTERN,
                             description="Ticker symbol, uppercase"),
         "days":   ParamSpec(int, min=1, max=3650,
                             description="Lookback window in calendar days (1-3650)"),
@@ -172,7 +198,7 @@ _T_SYMBOL_AVG_VOLUME = QueryTemplate(
 SELECT ROUND(AVG(volume)) AS avg_volume,
        COUNT(*)           AS trading_days
 FROM daily_bars
-WHERE symbol = %(symbol)s
+WHERE symbol = replace(%(symbol)s, '.', '-')
   AND ts >= NOW() - INTERVAL '{days} days'
 LIMIT 1""",
     nl_examples=(
@@ -185,22 +211,30 @@ LIMIT 1""",
 _T_TOP_MOVERS = QueryTemplate(
     name="top_movers_by_period",
     description=(
-        "Top N stocks in the chosen index by adjusted-close return over "
-        "the last N days, regardless of sector."
+        "Best or worst N stocks by adjusted-close return over the last N "
+        "days in the chosen index, optionally within one GICS sector. Use "
+        "direction 'worst' for decliners / losers / laggards / fell the most."
     ),
     params={
-        "index": ParamSpec(str, choices=INDEX_KEYS,
-                           description="sp500 | nasdaq100 | dow30 | all"),
-        "days":  ParamSpec(int, min=1, max=3650,
-                           description="Lookback window in calendar days"),
-        "top_n": ParamSpec(int, min=1, max=100,
-                           description="Number of rows to return"),
+        "index":     ParamSpec(str, choices=INDEX_KEYS,
+                               description="sp500 | nasdaq100 | dow30 | all"),
+        "days":      ParamSpec(int, min=1, max=3650,
+                               description="Lookback window in calendar days"),
+        "top_n":     ParamSpec(int, min=1, max=100,
+                               description="Number of rows to return"),
+        "direction": ParamSpec(str, required=False, default="best",
+                               choices=("best", "worst"),
+                               description="best = gainers, worst = decliners"),
+        "sector":    ParamSpec(str, required=False, default="any",
+                               choices=("any",) + GICS_SECTORS,
+                               description="'any' or an exact GICS sector"),
     },
     sql="""\
 WITH universe AS (
-  SELECT DISTINCT a.symbol, a.name
+  SELECT DISTINCT a.symbol, a.name, a.gics_sector
   FROM assets a
   WHERE {index_filter}
+    AND (%(sector)s = 'any' OR a.gics_sector = %(sector)s)
 ),
 start_px AS (
   SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close AS px
@@ -213,7 +247,7 @@ start_px AS (
   ORDER BY b.symbol, b.ts ASC
 ),
 end_px AS (
-  SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close AS px
+  SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close AS px, b.close
   FROM daily_bars b
   JOIN universe u ON u.symbol = b.symbol
   -- 14 days is enough to capture the latest trading day even after
@@ -221,18 +255,22 @@ end_px AS (
   WHERE b.ts >= NOW() - INTERVAL '14 days'
   ORDER BY b.symbol, b.ts DESC
 )
-SELECT u.symbol, u.name,
+SELECT u.symbol, u.name, u.gics_sector AS sector,
+       ROUND(e.close::numeric, 2) AS last_close,
        ROUND(((e.px - s.px) / s.px * 100)::numeric, 2) AS return_pct
 FROM universe u
 JOIN start_px s ON s.symbol = u.symbol
 JOIN end_px   e ON e.symbol = u.symbol
-ORDER BY return_pct DESC
+ORDER BY CASE WHEN %(direction)s = 'worst'
+              THEN (e.px - s.px) / s.px
+              ELSE (s.px - e.px) / s.px END ASC
 LIMIT {top_n}""",
     nl_examples=(
         "Show me the top 10 NASDAQ-100 stocks by return over the past week.",
-        "Top 25 S&P 500 gainers in the last month",
         "Worst performers in the Dow 30 over 90 days",
+        "Which Energy stocks fell the most this week?",
     ),
+    chart=ChartHint("bar", x="return_pct", y="symbol"),
 )
 
 
@@ -333,6 +371,272 @@ LIMIT {top_n}""",
 )
 
 
+_T_SYMBOLS_PERFORMANCE = QueryTemplate(
+    name="symbols_performance",
+    description=(
+        "Return, latest close, period high/low close and average volume over "
+        "the last N days for one or more named tickers (or a named group like "
+        "the Magnificent 7). Use for 'how is X doing', 'how have X, Y and Z "
+        "done', 'compare X and Y'."
+    ),
+    params={
+        "symbols": ParamSpec(str, pattern=_SYMBOLS_PATTERN, description=_SYMBOLS_DESC),
+        "days":    ParamSpec(int, min=1, max=3650,
+                             description="Lookback window in calendar days"),
+    },
+    sql="""\
+WITH px AS (
+  SELECT symbol, ts, adj_close, close, volume
+  FROM daily_bars
+  WHERE symbol = ANY(string_to_array(replace(%(symbols)s, '.', '-'), ','))
+    AND ts >= NOW() - INTERVAL '{days} days'
+),
+start_px AS (
+  SELECT DISTINCT ON (symbol) symbol, adj_close
+  FROM px ORDER BY symbol, ts ASC
+),
+end_px AS (
+  SELECT DISTINCT ON (symbol) symbol, adj_close, close
+  FROM px ORDER BY symbol, ts DESC
+),
+agg AS (
+  SELECT symbol, MAX(adj_close) AS hi, MIN(adj_close) AS lo, AVG(volume) AS avg_vol
+  FROM px GROUP BY symbol
+)
+SELECT e.symbol, a.name,
+       ROUND(e.close::numeric, 2) AS last_close,
+       ROUND(((e.adj_close - s.adj_close) / s.adj_close * 100)::numeric, 2) AS return_pct,
+       ROUND(g.hi::numeric, 2) AS period_high_close,
+       ROUND(g.lo::numeric, 2) AS period_low_close,
+       ROUND(g.avg_vol) AS avg_volume
+FROM end_px e
+JOIN start_px s ON s.symbol = e.symbol
+JOIN agg      g ON g.symbol = e.symbol
+JOIN assets   a ON a.symbol = e.symbol
+ORDER BY return_pct DESC
+LIMIT 20""",
+    nl_examples=(
+        "How are the Magnificent 7 stocks performing over the past month?",
+        "How have CRWV, NBIS and ALAB done over the past 3 months?",
+        "How is AAPL doing this year?",
+    ),
+    chart=ChartHint("bar", x="return_pct", y="symbol"),
+)
+
+
+_T_PRICE_HISTORY = QueryTemplate(
+    name="symbol_price_history",
+    description=(
+        "Daily (weekly beyond ~6 months) closing prices for 1-5 tickers over "
+        "the last N days, with % change since the start. Use when the user "
+        "wants a chart, trend, history or price path rather than a summary."
+    ),
+    params={
+        "symbols": ParamSpec(str, pattern=rf"^{_TICKER}(,{_TICKER}){{0,4}}$",
+                             description="1-5 comma-separated uppercase tickers"),
+        "days":    ParamSpec(int, min=5, max=1825,
+                             description="Lookback window in calendar days"),
+    },
+    sql="""\
+WITH px AS (
+  SELECT symbol, ts, adj_close, close, volume
+  FROM daily_bars
+  WHERE symbol = ANY(string_to_array(replace(%(symbols)s, '.', '-'), ','))
+    AND ts >= NOW() - INTERVAL '{days} days'
+    -- Past ~6 months keep one bar a week (Fridays) so five tickers stay
+    -- under the 1000-row result cap.
+    AND ({days} <= 200 OR EXTRACT(ISODOW FROM (ts AT TIME ZONE 'UTC')) = 5)
+),
+base AS (
+  SELECT DISTINCT ON (symbol) symbol, adj_close AS px0
+  FROM px ORDER BY symbol, ts ASC
+)
+SELECT (p.ts AT TIME ZONE 'UTC')::date AS date,
+       p.symbol,
+       ROUND(p.close::numeric, 2) AS close,
+       ROUND(((p.adj_close - b.px0) / b.px0 * 100)::numeric, 2) AS change_pct,
+       p.volume
+FROM px p
+JOIN base b ON b.symbol = p.symbol
+ORDER BY p.symbol, p.ts
+LIMIT 1000""",
+    nl_examples=(
+        "Chart TSLA over the past 6 months",
+        "Show the price trend of NVDA and AMD this year",
+    ),
+    chart=ChartHint("line", x="date", y="close", series="symbol", y_multi="change_pct"),
+)
+
+
+_T_52W_RANGE = QueryTemplate(
+    name="symbols_52w_range",
+    description=(
+        "Where one or more tickers trade relative to their 52-week high and "
+        "low: latest close, the high/low and their dates, and % from each."
+    ),
+    params={
+        "symbols": ParamSpec(str, pattern=_SYMBOLS_PATTERN, description=_SYMBOLS_DESC),
+    },
+    sql="""\
+WITH yr AS (
+  SELECT symbol, ts, adj_close, close, adj_high, adj_low
+  FROM daily_bars
+  WHERE symbol = ANY(string_to_array(replace(%(symbols)s, '.', '-'), ','))
+    AND ts >= NOW() - INTERVAL '365 days'
+),
+cur AS (
+  SELECT DISTINCT ON (symbol) symbol, ts, adj_close, close
+  FROM yr ORDER BY symbol, ts DESC
+),
+hi AS (
+  SELECT DISTINCT ON (symbol) symbol, ts, adj_high
+  FROM yr WHERE adj_high IS NOT NULL ORDER BY symbol, adj_high DESC, ts DESC
+),
+lo AS (
+  SELECT DISTINCT ON (symbol) symbol, ts, adj_low
+  FROM yr WHERE adj_low IS NOT NULL ORDER BY symbol, adj_low ASC, ts DESC
+)
+SELECT c.symbol, a.name,
+       ROUND(c.close::numeric, 2) AS last_close,
+       ROUND(h.adj_high::numeric, 2) AS high_52w,
+       (h.ts AT TIME ZONE 'UTC')::date AS high_date,
+       ROUND(((c.adj_close - h.adj_high) / h.adj_high * 100)::numeric, 2) AS pct_from_high,
+       ROUND(l.adj_low::numeric, 2) AS low_52w,
+       (l.ts AT TIME ZONE 'UTC')::date AS low_date,
+       ROUND(((c.adj_close - l.adj_low) / l.adj_low * 100)::numeric, 2) AS pct_from_low
+FROM cur c
+JOIN hi h ON h.symbol = c.symbol
+JOIN lo l ON l.symbol = c.symbol
+JOIN assets a ON a.symbol = c.symbol
+ORDER BY pct_from_high DESC
+LIMIT 20""",
+    nl_examples=(
+        "How far is NVDA trading below its 52-week high?",
+        "Where are the Magnificent 7 versus their 52-week highs?",
+    ),
+    chart=ChartHint("bar", x="pct_from_high", y="symbol"),
+)
+
+
+_T_NEW_52W_EXTREMES = QueryTemplate(
+    name="new_52w_highs_lows",
+    description=(
+        "Stocks in the chosen index that set a new 52-week high (or low) in "
+        "the last N days, i.e. the recent extreme beat the rest of the year."
+    ),
+    params={
+        "index": ParamSpec(str, choices=INDEX_KEYS,
+                           description="sp500 | nasdaq100 | dow30 | all"),
+        "kind":  ParamSpec(str, choices=("high", "low"),
+                           description="high = new 52-week highs, low = new lows"),
+        "days":  ParamSpec(int, required=False, default=7, min=1, max=30,
+                           description="How recent, in calendar days (default 7)"),
+        "top_n": ParamSpec(int, required=False, default=50, min=1, max=100,
+                           description="Maximum rows to return"),
+    },
+    sql="""\
+WITH universe AS (
+  SELECT DISTINCT a.symbol, a.name, a.gics_sector
+  FROM assets a
+  WHERE {index_filter}
+),
+yr AS (
+  SELECT b.symbol, b.ts, b.adj_high, b.adj_low, b.close
+  FROM daily_bars b
+  JOIN universe u ON u.symbol = b.symbol
+  WHERE b.ts >= NOW() - INTERVAL '365 days'
+),
+stats AS (
+  SELECT symbol,
+         MAX(adj_high) FILTER (WHERE ts <  NOW() - INTERVAL '{days} days') AS prior_high,
+         MIN(adj_low)  FILTER (WHERE ts <  NOW() - INTERVAL '{days} days') AS prior_low,
+         MAX(adj_high) FILTER (WHERE ts >= NOW() - INTERVAL '{days} days') AS recent_high,
+         MIN(adj_low)  FILTER (WHERE ts >= NOW() - INTERVAL '{days} days') AS recent_low
+  FROM yr
+  GROUP BY symbol
+),
+cur AS (
+  SELECT DISTINCT ON (symbol) symbol, close
+  FROM yr ORDER BY symbol, ts DESC
+)
+SELECT u.symbol, u.name, u.gics_sector AS sector,
+       ROUND(c.close::numeric, 2) AS last_close,
+       ROUND((CASE WHEN %(kind)s = 'high' THEN s.recent_high ELSE s.recent_low END)::numeric, 2)
+         AS new_extreme,
+       ROUND((CASE WHEN %(kind)s = 'high' THEN s.prior_high ELSE s.prior_low END)::numeric, 2)
+         AS previous_extreme
+FROM stats s
+JOIN universe u ON u.symbol = s.symbol
+JOIN cur      c ON c.symbol = s.symbol
+WHERE (%(kind)s = 'high' AND s.recent_high > s.prior_high)
+   OR (%(kind)s = 'low'  AND s.recent_low  < s.prior_low)
+ORDER BY u.symbol
+LIMIT {top_n}""",
+    nl_examples=(
+        "Which S&P 500 stocks hit a new 52-week low in the past week?",
+        "New 52-week highs in the NASDAQ-100 this week",
+    ),
+    chart=ChartHint("none"),
+)
+
+
+_T_SECTOR_PERFORMANCE = QueryTemplate(
+    name="sector_performance",
+    description=(
+        "Every GICS sector ranked by average stock return over the last N "
+        "days in the chosen index, with median return and gainer/decliner "
+        "counts. Use for 'which sectors are doing best/worst'."
+    ),
+    params={
+        "index": ParamSpec(str, choices=INDEX_KEYS,
+                           description="sp500 | nasdaq100 | dow30 | all"),
+        "days":  ParamSpec(int, min=1, max=3650,
+                           description="Lookback window in calendar days"),
+    },
+    sql="""\
+WITH universe AS (
+  SELECT DISTINCT a.symbol, a.gics_sector
+  FROM assets a
+  WHERE a.gics_sector IS NOT NULL AND {index_filter}
+),
+start_px AS (
+  SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close AS px
+  FROM daily_bars b
+  JOIN universe u ON u.symbol = b.symbol
+  WHERE b.ts >= NOW() - INTERVAL '{days} days'
+  ORDER BY b.symbol, b.ts ASC
+),
+end_px AS (
+  SELECT DISTINCT ON (b.symbol) b.symbol, b.adj_close AS px
+  FROM daily_bars b
+  JOIN universe u ON u.symbol = b.symbol
+  WHERE b.ts >= NOW() - INTERVAL '14 days'
+  ORDER BY b.symbol, b.ts DESC
+),
+rets AS (
+  SELECT u.gics_sector AS sector, (e.px - s.px) / s.px * 100 AS r
+  FROM universe u
+  JOIN start_px s ON s.symbol = u.symbol
+  JOIN end_px   e ON e.symbol = u.symbol
+)
+SELECT sector,
+       COUNT(*) AS stocks,
+       ROUND(AVG(r)::numeric, 2) AS avg_return_pct,
+       ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY r))::numeric, 2) AS median_return_pct,
+       COUNT(*) FILTER (WHERE r > 0) AS gainers,
+       COUNT(*) FILTER (WHERE r < 0) AS decliners
+FROM rets
+GROUP BY sector
+ORDER BY avg_return_pct DESC
+LIMIT 20""",
+    nl_examples=(
+        "Which sectors are holding up best over the past month?",
+        "Worst performing sectors in the S&P 500 this year",
+    ),
+    chart=ChartHint("bar", x="avg_return_pct", y="sector"),
+)
+
+
 TEMPLATES: dict[str, QueryTemplate] = {
     t.name: t
     for t in (
@@ -342,6 +646,11 @@ TEMPLATES: dict[str, QueryTemplate] = {
         _T_CROSS_INDEX,
         _T_SECTOR_COUNT,
         _T_VOLUME_SPIKE,
+        _T_SYMBOLS_PERFORMANCE,
+        _T_PRICE_HISTORY,
+        _T_52W_RANGE,
+        _T_NEW_52W_EXTREMES,
+        _T_SECTOR_PERFORMANCE,
     )
 }
 

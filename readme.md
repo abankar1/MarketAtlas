@@ -223,12 +223,12 @@ A managed deployment stack is documented in [docs/deployment.md](docs/deployment
 
 - **Streamlit Community Cloud** serves the dashboard from the `release` branch
 - **Neon** (managed Postgres, free tier) holds the data
-- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue–Sat 09:00 UTC, after each trading day) so the cloud DB stays current
+- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, catching up on the days since the last run) so the cloud DB stays current
 
 Five tabs; all but Ask AI start with a filter row (index + time range; the Heatmap adds a sector filter in front):
 
-- **Heatmap** — treemap tiles sized by dollar volume, colored by **percentile rank** of return % within the visible universe (Worst / Median / Best); sector filter; Finviz-style palette; top-5 / bottom-5 movers strip (▲/▼) with price and % / $ change; on phones the tiles show price and % change (no hover on touch screens); sector parents show dollar-volume-weighted return + avg start/end close on hover
-- **Ask AI** — natural-language query tab. Type a question in plain English ("Which Health Care stocks in the S&P 500 are up more than 10% in the last 30 days?"). Claude first tries to route the question to one of the pre-approved SQL templates in [src/ai/query_templates.py](src/ai/query_templates.py); if no template matches, it falls back to free-form `SELECT` generation. Multi-turn memory carries the last few turns so follow-ups like "their names" or "what about volume?" resolve. Both paths run on a separate read-only Postgres role with a 15-second statement timeout and a 1,000-row cap. Every question is logged to `nl_queries`. Requires `db_url_readonly` and `anthropic_api_key` in config; see the **Ask AI tab setup** section below.
+- **Heatmap** — a short AI-written recap of the latest trading day (written once by the daily update, stored in `market_recaps`); treemap tiles sized by dollar volume, colored by **percentile rank** of return % within the visible universe (Worst / Median / Best); sector filter; Finviz-style palette; top-5 / bottom-5 movers strip (▲/▼) with price and % / $ change; on phones the tiles show price and % change (no hover on touch screens); sector parents show dollar-volume-weighted return + avg start/end close on hover
+- **Ask AI** — natural-language query tab. Type a question in plain English ("Which Health Care stocks in the S&P 500 are up more than 10% in the last 30 days?"). Claude first tries to route the question to one of the pre-approved SQL templates in [src/ai/query_templates.py](src/ai/query_templates.py); if no template matches, it falls back to free-form `SELECT` generation. Multi-turn memory carries the last few turns so follow-ups like "their names" or "what about volume?" resolve. Answers come with a chart when one helps, suggested follow-up questions, and buttons that open the answer's stocks in Stock Detail. Each visitor can ask 20 questions an hour. Both paths run on a separate read-only Postgres role with a 15-second statement timeout and a 1,000-row cap. Every question is logged to `nl_queries`. Requires `db_url_readonly` and `anthropic_api_key` in config; see the **Ask AI tab setup** section below.
 - **Sector Synopsis** — sector breadth bar chart (click to drill in); ranked per-stock bar chart; auto-selects the top-performing sector on load
 - **Stock Detail** — full per-stock candlestick with toggleable overlays (SMA 20/50, EMA 20, Bollinger Bands, RSI, MACD, ATR, OBV); index membership badges; Compare mode for normalized multi-symbol performance comparison (up to 5 symbols); defaults to AAPL
 - **News** — recent per-symbol headlines from [Marketaux](https://www.marketaux.com) with title, snippet, source, relative timestamp, and sentiment pill (Positive / Neutral / Negative). Symbol selection is shared with Stock Detail. Requires `marketaux_token` in config; otherwise the tab shows a setup notice.
@@ -325,7 +325,9 @@ Market Atlas/
 │   │   ├── query_templates.py          # pre-approved SQL templates (Ask AI primary path)
 │   │   ├── intent_router.py            # Claude call: question → template name + params
 │   │   ├── nl_to_sql.py                # free-form NL → SQL fallback
-│   │   ├── narrate.py                  # 1-line conversational summary of a SQL result
+│   │   ├── narrate.py                  # 1-line answer + suggested follow-ups for a SQL result
+│   │   ├── recap.py                    # daily market recap (run by src/main.py)
+│   │   ├── suggest_templates.py        # draft new templates from the question log, for review
 │   │   ├── memory.py                   # ConversationTurn + transcript helpers (multi-turn memory)
 │   │   └── cache.py                    # process-wide LRU+TTL caches; PROMPT_VERSION invalidation
 │   ├── marketdata/
@@ -345,7 +347,8 @@ Market Atlas/
 │   │   ├── stock_detail.py             # Stock Detail tab
 │   │   ├── news.py                     # News tab (Marketaux headlines)
 │   │   ├── index_overlap.py            # Index Overlap tab (hidden — see _TABS)
-│   │   └── ask.py                      # Ask AI tab (router → template OR AI-SQL fallback)
+│   │   ├── ask.py                      # Ask AI tab (router → template OR AI-SQL fallback)
+│   │   └── ask_charts.py               # chart for an Ask AI answer
 │   ├── backfill/
 │   │   └── backfill_10y.py
 │   ├── main.py                         # Daily update orchestrator
@@ -355,7 +358,7 @@ Market Atlas/
 │   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
 │   └── database-setup.md               # Table + read-only role SQL
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh (Tue–Sat 09:00 UTC)
+│   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   └── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
