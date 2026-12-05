@@ -27,6 +27,7 @@ import psycopg
 
 from src.db import repositories
 from src.marketdata.client import MarketDataClient
+from src.services import split_adjuster
 
 
 def _parse_ts(s: str) -> dt.datetime:
@@ -53,6 +54,8 @@ class DailyBarImporter:
     def __init__(self, conn: psycopg.Connection, client: MarketDataClient):
         self._conn = conn
         self._client = client
+        # (symbol, newest split date, rows rescaled) for splits handled this run.
+        self.split_fixes: list[tuple[str, dt.date, int]] = []
 
     def _latest_stored_bar_date(self, symbol: str) -> dt.date | None:
         # Use the existing data to determine incremental range.
@@ -190,11 +193,46 @@ class DailyBarImporter:
                 }
             )
 
+        new_splits = self._new_split_dates(symbol, bars)
         repositories.upsert_daily_bars(self._conn, bars)
+
+        # Bars stored before a split keep old-scale adj_* values; Marketstack
+        # only adjusts what it serves after the split. Rescale them locally.
+        # All of a symbol's new splits go in one call: they're processed
+        # newest first so the factors compound correctly.
+        if new_splits:
+            fixed = split_adjuster.fix_symbol(self._conn, symbol, new_splits)
+            self.split_fixes.append((symbol, max(new_splits), len(fixed)))
 
         if commit:
             self._conn.commit()
         return len(bars)
+
+    def _new_split_dates(self, symbol: str, bars: list[dict[str, Any]]) -> set[dt.date]:
+        """
+        Dates of detectable splits in `bars` that aren't already stored with
+        the same factor. Re-fetching a known split (the overlap window) must
+        not trigger the rescale again.
+        """
+        splits = {
+            b["ts"]: b["split_factor"]
+            for b in bars
+            if split_adjuster.is_detectable(b["split_factor"])
+        }
+        if not splits:
+            return set()
+        q = """
+            SELECT ts, split_factor FROM public.daily_bars
+            WHERE symbol = %s AND ts = ANY(%s)
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(q, (symbol, list(splits)))
+            stored = dict(cur.fetchall())
+        return {
+            split_adjuster.utc_date(ts)
+            for ts, f in splits.items()
+            if stored.get(ts) != f
+        }
 
 
 # Backwards-compatible name (existing imports keep working).

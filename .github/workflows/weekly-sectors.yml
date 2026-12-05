@@ -1,0 +1,39 @@
+name: Weekly sector fill
+
+# Saturdays 12:00 UTC: give any stock that still has no GICS sector (e.g. a
+# new index member) the sector listed in Wikipedia's S&P 500 table. Free: no
+# Marketstack or Anthropic calls, and existing sectors are never changed.
+# `workflow_dispatch` lets you run it from the Actions tab.
+on:
+  schedule:
+    - cron: "0 12 * * 6"
+  workflow_dispatch:
+
+jobs:
+  sectors:
+    name: Fill missing sectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      DB_URL: ${{ secrets.DB_URL }}
+      MARKETDATA_TOKEN: ${{ secrets.MARKETDATA_TOKEN }}
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fill missing sectors
+        run: python -m src.load_sectors --from-wikipedia

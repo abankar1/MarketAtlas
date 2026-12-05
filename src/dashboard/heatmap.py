@@ -20,6 +20,8 @@ import plotly.colors as pc
 import streamlit as st
 
 from src.dashboard.charts import build_fig, fmt_usd
+from src.dashboard.data import fetch_daily_moves
+from src.dashboard.day_news import biggest_move, render_day_headlines
 
 
 # ---------------------------------------------------------------------------
@@ -251,6 +253,37 @@ def _render_movers_strip(df: pd.DataFrame, color_scale) -> None:
     )
 
 
+@st.fragment
+def _render_mover_headlines(
+    symbols: list[str], db_url: str, date_from: dt.date, date_to: dt.date, token: str,
+) -> None:
+    """
+    Ticker pills for the movers above; picking one shows that stock's
+    largest daily move in the range and the headlines published that day.
+    A fragment, so a pick doesn't redraw the treemap (or reset its zoom).
+    """
+    key = "mover_news_pick"
+    if st.session_state.get(key) not in (None, *symbols):
+        st.session_state[key] = None  # mover from an earlier range/sector
+    pick = st.pills(
+        "Headlines on a mover's biggest day",
+        symbols,
+        selection_mode="single",
+        key=key,
+        help=(
+            "Shows the stock's largest one-day move in this range and the "
+            "headlines published that day."
+        ),
+    )
+    if not pick:
+        return
+    row = biggest_move(fetch_daily_moves(db_url, pick, date_from, date_to))
+    if row is None:
+        st.caption(f"No daily moves for {pick} in this range.")
+        return
+    render_day_headlines(pick, row, token)
+
+
 # ---------------------------------------------------------------------------
 # Tab entry point
 # ---------------------------------------------------------------------------
@@ -263,15 +296,18 @@ def render_heatmap_tab(
     date_to: dt.date | None = None,
     size_by: str = "dollar_volume",
     sectors: list[str] | None = None,
-    tile_values: bool = False,
+    phone: bool = False,
     recap: tuple[dt.date, str] | None = None,
+    db_url: str = "",
+    news_token: str = "",
 ) -> None:
     """
     Render the Heatmap tab: top movers and treemap for `sectors` (all when
     empty). The sector dropdown itself is drawn by app.py in the filter row.
-    `tile_values` prints price and return % on the tiles (phones, which
-    can't hover). `recap` is the stored (trading day, text) market recap,
-    shown above the movers.
+    Every tile shows its price and return %; `phone` adds a "tap a sector
+    to zoom in" hint to the colour key. `recap` is the stored (trading day, text) market recap,
+    shown above the movers. With `db_url` and a Marketaux `news_token`,
+    the movers get "headlines on their biggest day" pills.
     """
     selected_sectors = sectors or []
 
@@ -305,10 +341,19 @@ def render_heatmap_tab(
             unsafe_allow_html=True,
         )
     _render_movers_strip(df, color_scale)
+    if db_url and news_token and date_from and date_to:
+        n = min(5, len(df))
+        movers = (
+            df.nlargest(n, "return_pct")["symbol"].tolist()
+            + df.nsmallest(n, "return_pct")["symbol"].tolist()
+        )
+        _render_mover_headlines(
+            list(dict.fromkeys(movers)), db_url, date_from, date_to, news_token,
+        )
     st.markdown(
         '<div class="ma-legend"><span>Worst</span><i></i><span>Best</span>'
         '<span class="ma-legend-note">· color = return rank, size = dollar volume</span>'
-        + ('<span>· tap a sector to zoom in</span>' if tile_values else "")
+        + ('<span>· tap a sector to zoom in</span>' if phone else "")
         + "</div>",
         unsafe_allow_html=True,
     )
@@ -317,7 +362,7 @@ def render_heatmap_tab(
         color_range=(0.0, 100.0),
         color_scale=color_scale,
         values_col=values_col,
-        tile_values=tile_values,
+        tile_values=True,
     )
     st.plotly_chart(
         fig, width="stretch", theme=None, config={"displayModeBar": False}

@@ -45,6 +45,7 @@ repo root/
 │   ├── services/
 │   │   ├── constituent_sync.py         # live sync from Wikipedia constituent tables
 │   │   ├── daily_bar_importer.py       # incremental OHLCV importer
+│   │   ├── split_adjuster.py           # rescales adj_* of bars stored before a split
 │   │   └── sector_classifier.py        # GICS sector logic + Claude API fallback
 │   ├── backfill/
 │   │   └── backfill_10y.py             # one-time historical backfill
@@ -58,10 +59,12 @@ repo root/
 │   │   ├── stock_detail.py             # Stock Detail tab renderer + CSV export + badges
 │   │   ├── index_overlap.py            # Index Overlap tab renderer (HIDDEN — see _TABS)
 │   │   ├── news.py                     # News tab — Marketaux per-symbol headlines + sentiment
+│   │   ├── day_news.py                 # "Headlines that day": a day's move + headlines between two closes
 │   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
 │   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
 │   ├── sync_constituents.py            # CLI: standalone constituent sync
+│   ├── fix_splits.py                   # CLI: one-off split repair (dry run by default)
 │   └── main.py                         # CLI: daily orchestrator (sync + prices)
 ├── data/
 │   └── gics_sectors.json               # static {symbol: gics_sector} map (532 symbols)
@@ -71,14 +74,18 @@ repo root/
 │   └── database-setup.md               # Table + read-only role SQL
 ├── tests/
 │   ├── test_ai_cache.py                # Cache key + TTL tests
+│   ├── test_batch_import.py            # batched Marketstack top-up
+│   ├── test_split_adjuster.py          # split detection + importer hook
 │   ├── test_intent_router.py           # Routing + parsing tests
 │   ├── test_nl_to_sql_parsing.py       # response-parsing tests
 │   ├── test_query_templates.py         # template render + ParamSpec tests
 │   ├── test_validate_sql.py            # SQL validator safety tests
 │   ├── test_ask_charts.py              # which answers get which chart
-│   └── test_narrate_recap.py           # follow-up parsing + recap facts
+│   ├── test_narrate_recap.py           # follow-up parsing + recap facts
+│   └── test_day_news.py                # headlines-that-day day pick + close times
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
+│   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
+│   └── weekly-sectors.yml              # GHA cron: Sat 12:00 UTC, fills missing sectors from Wikipedia (no paid API)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
@@ -262,14 +269,14 @@ in `repositories.py`.
 4. Deduplicates across indices
 5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack call, ~6 calls; Marketstack still bills one request per symbol, ~550 per run; the run log prints both numbers)
 6. Symbols with no bars yet → `DailyBarImporter.import_symbol()` one at a time (long first fetch)
-7. Prints the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
+7. Prints any splits rescaled this run, the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
 8. If the top-up succeeded and an Anthropic key is set, writes the market recap for the latest full trading day (`src/ai/recap.py::run`, one Haiku call, skipped if that day already has one). A recap failure is logged and never fails the job.
 
 ### Batched Top-up (`DailyBarImporter.import_batch`)
 1. `latest_bar_dates(symbols)` → one query for every symbol's latest bar date
 2. Sort symbols by latest date and chunk into groups of 100 (`MarketDataClient.MAX_SYMBOLS_PER_REQUEST`) so one lagging symbol doesn't widen the date range for the others
 3. Per chunk: `client.fetch_eod_batch(chunk, oldest_latest - 3 days, today)` → one request unless the result exceeds 1000 rows
-4. Rows grouped by their `symbol` field (dot class shares like `BRK.B` mapped back to `BRK-B`), then upserted per symbol; one commit per chunk
+4. Rows grouped by their `symbol` field (dot class shares like `BRK.B` mapped back to `BRK-B`), then upserted per symbol (`_store`, which also runs the split check below); one commit per chunk
 
 ### Constituent Sync (`src/services/constituent_sync.py`)
 1. `fetch_remote(index_name)` → HTTP GET Wikipedia page, parse table with `id="constituents"` via `pandas.read_html`, normalize symbols (BRK.B → BRK-B)
@@ -288,9 +295,29 @@ Dry run skips steps 4–5 but still runs `ensure_schema()`.
 4. `client.fetch_daily(symbol, days)` → Marketstack EOD API
 5. `repositories.upsert_asset()` → updates metadata
 6. `repositories.upsert_daily_bars()` → bulk upsert via `executemany`
-7. `conn.commit()`
+7. Split check: for each fetched bar with a detectable `split_factor` (≥1.5× or ≤1/1.5×) that isn't already stored with that factor, `split_adjuster.fix_symbol()` rescales the older bars still on the pre-split scale (same transaction). Recorded in `importer.split_fixes`
+8. `conn.commit()`
 
 Max days per request: 1000.
+
+### Split adjustment (`src/services/split_adjuster.py`)
+Marketstack adjusts older bars for a split only in data it serves after the
+split, and the importer never refetches old bars, so their `adj_*` values stay
+on the old scale. Repair is local, from stored data only:
+`adj_open/high/low/close /= factor`, `adj_volume *= factor`.
+
+`find_stale_rows(bars, split_dates=None) -> {ts: divisor}` walks back from
+each split row (newest first) comparing each row's `adj_close` with its
+corrected newer neighbour. A jump within ±15% of the factor starts a stale
+block (only within `WINDOW_DAYS`=366 before the split row; the real jump is
+often days or months before the dated split row); the block ends when a row is
+back on the corrected scale (patchy refetched rows); the walk stops at a gap
+of more than 30 days (reused tickers). Factors under 1.5× (spin-off
+adjustments like 1.03) are skipped because a normal daily move is that big.
+A fixed series has no jump left, so re-running finds nothing.
+
+`python -m src.fix_splits` applies the same check to every stored split; dry
+run by default, `--apply` writes (one commit per symbol).
 
 ### Dashboard Data Query (`src/dashboard/data.py → fetch_treemap_data`)
 SQL pattern:
@@ -316,7 +343,8 @@ The dashboard is split into one entry-point module and several supporting module
 | `sector_synopsis.py` | `render_sector_synopsis_tab` (entry point) + `render_sector_synopsis` (`@st.fragment`) |
 | `stock_detail.py` | `render_stock_detail` (`@st.fragment`) — symbol picker, index membership badges, candlestick chart, OHLCV CSV export, Compare-mode multi-symbol chart |
 | `index_overlap.py` | `render_index_overlap_tab` — present in code but **hidden** from the tab strip (still renderable if the tab is re-added to `_TABS`) |
-| `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips |
+| `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips; `render_article_card` is shared with `day_news.py` |
+| `day_news.py` | `render_day_headlines(symbol, row, token)` — one day's close-to-close move plus up to 3 Marketaux headlines published between the previous close and that close (4pm New York), sorted by entity match. Worded as "headlines that day", never as a cause. `biggest_move(moves)` picks the default day. Used by Stock Detail and the Heatmap movers; headlines load only on a click |
 | `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → 1-line answer, chart (`ask_charts.py`) with the table folded under it, and on the newest answer "Open in Stock Detail" buttons + suggested follow-ups. Question limits: 20 per session per hour, 300 per server per day |
 | `ask_charts.py` | `build_answer_chart(df, hint)` — horizontal bars for rankings (green/red by sign for returns), lines for time series (one per symbol, up to 8), or None when a table says it better |
 
@@ -394,6 +422,8 @@ containers); it applies the range once both dates are picked and calls
 | `fetch_available_date_bounds` | `(db_url, index_key) -> (date, date)` | Min/max bar dates (plain min/max on `ts`; `index_key` unused since all indexes share trading days); `@st.cache_data` TTL=1h |
 | `fetch_previous_trading_day` | `(db_url, before) -> date` | Latest trading day before `before`; used by the 24-hour range; TTL=1h |
 | `fetch_latest_recap` | `(db_url) -> (date, str) \| None` | Newest row of `market_recaps`; None if none or the table is missing; TTL=1h |
+| `fetch_daily_moves` | `(db_url, symbol, date_from, date_to) -> DataFrame` | Per-day `date, prev_date, close, change_pct` (adjusted close vs previous close) for days after `date_from`, newest first; TTL=1h |
+| `get_day_news_cached` | `(token, symbol, after, before) -> list[dict]` | Marketaux headlines between two times (`NewsClient.fetch_news_between`, 3 max on the free plan); `@st.cache_data` 12h |
 | `fetch_index_overlap` | `(db_url) -> DataFrame` | Per-symbol boolean index-membership flags; `@st.cache_data` TTL=3600s. Columns: `symbol`, `name`, `sector`, `in_sp500`, `in_nasdaq100`, `in_dow30` |
 | `_get_session_cache` | `() -> OrderedDict` | Returns (or creates) the treemap LRU cache from session_state |
 | `get_treemap_data_cached` | `(db_url, index_key, date_from, date_to, cache_size=24) -> DataFrame` | Session-level LRU wrapper for treemap data |
@@ -404,7 +434,7 @@ containers); it applies the range once both dates are picked and calls
 
 | Function | Signature | Purpose |
 |----------|-----------|---------|
-| `build_fig` | `(df, color_range, color_scale, values_col, tile_values=False) -> Figure` | Builds Plotly treemap colored by percentile rank, sized by dollar volume. `tile_values=True` (phones) prints price + return % on each tile |
+| `build_fig` | `(df, color_range, color_scale, values_col, tile_values=False) -> Figure` | Builds Plotly treemap colored by percentile rank, sized by dollar volume. `tile_values=True` (the Heatmap always passes it) prints price + return % on each tile |
 | `fmt_usd` | `(value, signed=False) -> str` | `$1,234` from 1,000 up, `$123.45` below; `signed` adds `+`/`-`. Used by tiles and mover cards |
 | `build_detail_fig` | `(df, symbol, active: list[str], view_from=None) -> Figure` | Builds dynamic multi-panel candlestick figure. Callers load `INDICATOR_WARMUP_DAYS` (120) of extra history; indicators are computed on all of it and every trace is trimmed to start at `view_from` |
 
@@ -435,7 +465,7 @@ All functions are pure pandas — no Streamlit or DB imports.
 | `render_ranked_table` | `(df, color_range) -> None` | Renders sortable table of all stocks by return % with RdYlGn coloring |
 | `_build_export_csv` | `(df) -> bytes` | Builds in-memory CSV: symbol, name, sector, return_pct, dollar_volume, percentile_rank |
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard — True if span is strictly > 3 months |
-| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False, recap=None) -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, colour key, treemap. The sector dropdown is drawn by app.py |
+| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, phone=False, recap=None, db_url="", news_token="") -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, mover headline pills (`_render_mover_headlines`, a fragment; needs `news_token`), colour key, treemap. The sector dropdown is drawn by app.py |
 
 CSV export is disabled (`disabled=True`, empty data) when the date range exceeds 3 calendar months.
 
@@ -454,7 +484,7 @@ KPI row uses `st.caption` for the period label, then one HTML grid (`.ma-kpis`, 
 | Function | Signature | Purpose |
 |----------|-----------|---------|
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard (same logic as heatmap.py) |
-| `render_stock_detail` | `(df, db_url, date_from, date_to) -> None` | `@st.fragment` — symbol picker, index membership badges, indicator multiselect, candlestick chart, OHLCV CSV export |
+| `render_stock_detail` | `(df, db_url, date_from, date_to, news_token="") -> None` | `@st.fragment` — symbol picker, index membership badges, indicator multiselect, candlestick chart, OHLCV CSV export, and with `news_token` a "Headlines that day" day picker + button |
 
 Symbol selection design:
 - Stores only the raw ticker in `session_state["detail_selected_ticker"]` (not the full display label).
@@ -545,10 +575,16 @@ python -m src.sync_constituents --skip-sector
 python -m src.backfill.backfill_10y
 python -m src.backfill.backfill_10y --years 5
 
+# Split repair (no Marketstack calls)
+python -m src.fix_splits                # dry run: symbols + row counts
+python -m src.fix_splits --symbol SNDK  # one symbol
+python -m src.fix_splits --apply        # write
+
 # Sector management
 python -m src.load_sectors              # apply gics_sectors.json → DB
 python -m src.load_sectors --check      # report symbols missing sectors
 python -m src.load_sectors --export     # dump DB sectors → gics_sectors.json
+python -m src.load_sectors --from-wikipedia  # fill NULL sectors from the S&P 500 page's GICS column (free; weekly in GHA)
 
 # Ask AI maintenance
 python -m src.ai.recap --dry-run        # print the latest-day recap without storing it
@@ -660,6 +696,8 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 22. **Ask AI has question limits.** `_check_limits()` in `ask.py` allows 20 questions per browser session per rolling hour and 300 per server process per day (in-memory; resets on restart). Example chips and follow-up buttons count too. The limits cap Anthropic spend on the public app; raise them in the constants if traffic grows.
 
 23. **The market recap is written by the daily job, not the app.** Visitors read the stored row; no page view makes an AI call. Its numbers are equal-weighted averages of member stocks, and the prompt forbids calling them index returns, giving reasons, predicting or advising.
+
+24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
 ---
 

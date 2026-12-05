@@ -123,6 +123,9 @@ def main() -> None:
                 print(f"[new {i}/{len(new)}] {sym}: ERROR {_redact(e)}")
                 failed.append(sym)
 
+        for sym, day, n in importer.split_fixes:
+            print(f"Split {sym} {day}: rescaled {n} older bars")
+
         print(
             f"Marketstack calls this run: {client.requests_made} "
             f"(billed as ~{client.billed_requests} requests, one per symbol)"

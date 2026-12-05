@@ -56,13 +56,16 @@ At the top of the tab, a short AI-written paragraph sums up the latest trading d
 **Top movers strip**
 Above the treemap, a compact strip shows the top 5 gainers (▲) and bottom 5 (▼), each with its latest close and its change over the selected range in percent and dollars.
 
+**Headlines on a mover's biggest day**
+Below the strip, tap one of the movers' tickers to see its largest one-day move in the selected range and up to three headlines about the stock published between that day's close and the previous one. They show what was in the news that day; they don't explain why the price moved. Needs the Marketaux key (see News Tab).
+
 **Sectors**
 The first dropdown in the filter row narrows the heatmap to one or more GICS sectors (empty = all sectors). The choice is kept while you visit other tabs.
 
 Tiles use a Finviz-style palette (dark red → grey → dark green, no yellow).
 
 **Treemap**
-Rectangles are grouped by GICS sector. Hover a stock for return %, percentile, start/end close, and dollar volume. Hover a sector parent for the dollar-volume-weighted return and average start/end close, plus the stock count and total dollar volume for the sector. On phones, where hovering isn't possible, each tile shows the stock's price and % change instead; tap a sector to zoom in on its smaller stocks.
+Rectangles are grouped by GICS sector. Each tile shows the stock's ticker, latest price and % change (tiles too small for the text stay blank; click or tap a sector to zoom in on its smaller stocks). Hover a stock for return %, percentile, start/end close, and dollar volume. Hover a sector parent for the dollar-volume-weighted return and average start/end close, plus the stock count and total dollar volume for the sector.
 
 ---
 
@@ -116,6 +119,9 @@ The chart layout is dynamic — two panels are always shown; additional panels a
 
 A warning appears if the date range is too short for any enabled indicator.
 
+**Headlines that day**
+Below the chart, pick a trading day in the range (it starts on the day with the largest move) and click **Show headlines** for up to three headlines about the stock published between that day's close and the previous one. As on the Heatmap, these are the day's headlines, not an explanation of the move.
+
 **Compare mode**
 
 Switch to Compare using the mode toggle at the top. A single multiselect replaces the symbol picker — add up to 5 symbols directly. All series are rebased to 100 at the first bar so they start at the same point. The first selected symbol is highlighted in yellow.
@@ -141,7 +147,7 @@ Up to 10 cards per symbol.
 **Configuration**
 The News tab needs a free [Marketaux](https://www.marketaux.com) API key set as `marketaux_token` in `src/config/configuration.json`. Without it, the tab shows a one-line setup notice and the rest of the dashboard keeps working.
 
-Marketaux's free tier is 100 requests/day. Headlines are cached per-symbol for 12 hours, so revisiting the same ticker doesn't burn quota.
+Marketaux's free tier is 100 requests/day. Headlines are cached per-symbol for 12 hours, so revisiting the same ticker doesn't burn quota. The headlines-that-day panels on the Heatmap and Stock Detail use one request per stock and day, only when you ask for them, cached for 12 hours.
 
 ---
 

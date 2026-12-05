@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 import requests
@@ -90,16 +91,45 @@ class NewsClient:
              sentiment: float|None}
         """
         params = {
-            "api_token": self._token,
             "symbols": symbol,
             "language": "en",
             "filter_entities": "true",
             "limit": _normalise_limit(limit),
         }
+        return self._get(params, symbol)
+
+    def fetch_news_between(
+        self,
+        symbol: str,
+        after: dt.datetime,
+        before: dt.datetime,
+        limit: int = 3,
+    ) -> list[dict[str, Any]]:
+        """
+        Articles about `symbol` published between two UTC times, the ones
+        most about the company first (Marketaux's entity match score).
+        Same dict shape as fetch_news.
+        """
+        fmt = "%Y-%m-%dT%H:%M:%S"
+        params = {
+            "symbols": symbol,
+            "language": "en",
+            "filter_entities": "true",
+            "published_after": after.astimezone(dt.timezone.utc).strftime(fmt),
+            "published_before": before.astimezone(dt.timezone.utc).strftime(fmt),
+            "sort": "entity_match_score",
+            "limit": _normalise_limit(limit),
+        }
+        return self._get(params, symbol)
+
+    def _get(self, params: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+        params = {"api_token": self._token, **params}
         try:
             resp = requests.get(_API_URL, params=params, timeout=self._timeout_s)
         except requests.RequestException as e:
-            raise NewsClientError(f"Network error fetching news: {e}") from e
+            # requests puts the full URL, token included, in its messages.
+            msg = re.sub(r"api_token=[^&\s]+", "api_token=***", str(e))
+            raise NewsClientError(f"Network error fetching news: {msg}") from e
 
         if resp.status_code != 200:
             try:

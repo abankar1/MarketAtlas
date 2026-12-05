@@ -87,7 +87,7 @@ def _truncate(text: str, n: int) -> str:
     return cut + "…"
 
 
-def _render_card(article: dict) -> None:
+def render_article_card(article: dict) -> None:
     title  = html.escape(article.get("title") or "(untitled)")
     url    = article.get("url") or ""
     source = html.escape(article.get("source") or "Unknown")
@@ -164,4 +164,4 @@ def render_news_tab(df: pd.DataFrame, marketaux_token: str) -> None:
 
     st.caption(f"{len(articles)} recent headlines · sentiment scored by Marketaux")
     for a in articles:
-        _render_card(a)
+        render_article_card(a)
