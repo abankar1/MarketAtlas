@@ -282,6 +282,26 @@ def fetch_previous_trading_day(db_url: str, before: dt.date) -> dt.date | None:
     return row[0] if row else None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_latest_recap(db_url: str) -> tuple[dt.date, str] | None:
+    """
+    (trading_day, recap) of the newest market recap, written by the daily
+    update (src/ai/recap.py). None if there is none yet or the table
+    doesn't exist, so the Heatmap simply skips it.
+    """
+    q = """
+    SELECT trading_day, recap FROM public.market_recaps
+    ORDER BY trading_day DESC LIMIT 1
+    """
+    try:
+        with connect(db_url) as conn, conn.cursor() as cur:
+            cur.execute(q)
+            row = cur.fetchone()
+    except psycopg.Error:
+        return None
+    return (row[0], row[1]) if row else None
+
+
 # ---------------------------------------------------------------------------
 # Session-level LRU cache — treemap data
 # ---------------------------------------------------------------------------

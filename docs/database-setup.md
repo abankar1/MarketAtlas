@@ -110,7 +110,8 @@ CREATE INDEX nl_queries_session_idx       ON public.nl_queries (session_id);
 ```
 
 `usage_events` (session loads and tab clicks) is created automatically by the
-dashboard on first use.
+dashboard on first use, and `market_recaps` (the daily AI-written recap on
+the Heatmap tab) by the daily update the first time it writes one.
 
 ## Read-only role for Ask AI
 
