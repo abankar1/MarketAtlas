@@ -39,9 +39,11 @@ class MarketDataClient:
         self._token = token
         self._timeout_s = timeout_s
         self._sleep_s = sleep_s
-        # Number of HTTP requests made (each one counts against the
-        # Marketstack monthly quota). Reported at the end of a run.
+        # HTTP calls made, and what Marketstack bills for them: one request
+        # per symbol in each call, so a 100-symbol call costs 100 against
+        # the monthly quota. Both are reported at the end of a run.
         self.requests_made = 0
+        self.billed_requests = 0
 
     def _get(self, params: dict[str, Any]) -> dict[str, Any]:
         resp = requests.get(
@@ -50,6 +52,7 @@ class MarketDataClient:
             timeout=self._timeout_s,
         )
         self.requests_made += 1
+        self.billed_requests += len(str(params.get("symbols", "")).split(","))
         resp.raise_for_status()
         return resp.json()
 
@@ -60,11 +63,11 @@ class MarketDataClient:
         date_to: dt.date,
     ) -> list[dict[str, Any]]:
         """
-        Fetch EOD bars for up to 100 symbols in one request (plus extra
+        Fetch EOD bars for up to 100 symbols in one call (plus extra
         pages only if the result exceeds 1000 rows).
 
-        For a daily top-up — 100 symbols x a few days — that is a single
-        request, versus one request per symbol with `fetch_daily`.
+        This saves round trips, not quota: Marketstack still bills one
+        request per symbol.
         Rows carry their own `symbol` field; order is not guaranteed.
         """
         if not symbols:
@@ -139,6 +142,7 @@ class MarketDataClient:
                 url, headers=headers, params=params, timeout=self._timeout_s
             )
             self.requests_made += 1
+            self.billed_requests += 1
             resp.raise_for_status()
 
             payload = resp.json()
@@ -192,6 +196,7 @@ class MarketDataClient:
                 url, headers=headers, params=params, timeout=self._timeout_s
             )
             self.requests_made += 1
+            self.billed_requests += 1
             resp.raise_for_status()
 
             payload = resp.json()

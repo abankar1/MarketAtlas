@@ -123,7 +123,10 @@ def main() -> None:
                 print(f"[new {i}/{len(new)}] {sym}: ERROR {_redact(e)}")
                 failed.append(sym)
 
-        print(f"Marketstack requests this run: {client.requests_made}")
+        print(
+            f"Marketstack calls this run: {client.requests_made} "
+            f"(billed as ~{client.billed_requests} requests, one per symbol)"
+        )
 
         # Summary: how many symbols are current through the latest trading
         # day in the table (comparing to today is misleading on weekends).
