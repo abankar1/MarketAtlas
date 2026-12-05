@@ -65,7 +65,7 @@ The first dropdown in the filter row narrows the heatmap to one or more GICS sec
 Tiles use a Finviz-style palette (dark red → grey → dark green, no yellow).
 
 **Treemap**
-Rectangles are grouped by GICS sector. Hover a stock for return %, percentile, start/end close, and dollar volume. Hover a sector parent for the dollar-volume-weighted return and average start/end close, plus the stock count and total dollar volume for the sector. On phones, where hovering isn't possible, each tile shows the stock's price and % change instead; tap a sector to zoom in on its smaller stocks.
+Rectangles are grouped by GICS sector. Each tile shows the stock's ticker, latest price and % change (tiles too small for the text stay blank; click or tap a sector to zoom in on its smaller stocks). Hover a stock for return %, percentile, start/end close, and dollar volume. Hover a sector parent for the dollar-volume-weighted return and average start/end close, plus the stock count and total dollar volume for the sector.
 
 ---
 

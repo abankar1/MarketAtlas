@@ -296,7 +296,7 @@ def render_heatmap_tab(
     date_to: dt.date | None = None,
     size_by: str = "dollar_volume",
     sectors: list[str] | None = None,
-    tile_values: bool = False,
+    phone: bool = False,
     recap: tuple[dt.date, str] | None = None,
     db_url: str = "",
     news_token: str = "",
@@ -304,8 +304,8 @@ def render_heatmap_tab(
     """
     Render the Heatmap tab: top movers and treemap for `sectors` (all when
     empty). The sector dropdown itself is drawn by app.py in the filter row.
-    `tile_values` prints price and return % on the tiles (phones, which
-    can't hover). `recap` is the stored (trading day, text) market recap,
+    Every tile shows its price and return %; `phone` adds a "tap a sector
+    to zoom in" hint to the colour key. `recap` is the stored (trading day, text) market recap,
     shown above the movers. With `db_url` and a Marketaux `news_token`,
     the movers get "headlines on their biggest day" pills.
     """
@@ -353,7 +353,7 @@ def render_heatmap_tab(
     st.markdown(
         '<div class="ma-legend"><span>Worst</span><i></i><span>Best</span>'
         '<span class="ma-legend-note">· color = return rank, size = dollar volume</span>'
-        + ('<span>· tap a sector to zoom in</span>' if tile_values else "")
+        + ('<span>· tap a sector to zoom in</span>' if phone else "")
         + "</div>",
         unsafe_allow_html=True,
     )
@@ -362,7 +362,7 @@ def render_heatmap_tab(
         color_range=(0.0, 100.0),
         color_scale=color_scale,
         values_col=values_col,
-        tile_values=tile_values,
+        tile_values=True,
     )
     st.plotly_chart(
         fig, width="stretch", theme=None, config={"displayModeBar": False}

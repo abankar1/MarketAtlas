@@ -628,8 +628,7 @@ def main() -> None:
                 render_heatmap_tab(
                     df, index_key, date_from, date_to,
                     sectors=st.session_state.get("heatmap_sector_filter", []),
-                    # Phones can't hover, so print price + return on the tiles.
-                    tile_values=bool(_get_session_device()[1]),
+                    phone=bool(_get_session_device()[1]),
                     recap=fetch_latest_recap(db_url),
                     db_url=db_url,
                     news_token=marketaux_token,

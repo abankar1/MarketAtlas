@@ -410,7 +410,7 @@ containers); it applies the range once both dates are picked and calls
 
 | Function | Signature | Purpose |
 |----------|-----------|---------|
-| `build_fig` | `(df, color_range, color_scale, values_col, tile_values=False) -> Figure` | Builds Plotly treemap colored by percentile rank, sized by dollar volume. `tile_values=True` (phones) prints price + return % on each tile |
+| `build_fig` | `(df, color_range, color_scale, values_col, tile_values=False) -> Figure` | Builds Plotly treemap colored by percentile rank, sized by dollar volume. `tile_values=True` (the Heatmap always passes it) prints price + return % on each tile |
 | `fmt_usd` | `(value, signed=False) -> str` | `$1,234` from 1,000 up, `$123.45` below; `signed` adds `+`/`-`. Used by tiles and mover cards |
 | `build_detail_fig` | `(df, symbol, active: list[str], view_from=None) -> Figure` | Builds dynamic multi-panel candlestick figure. Callers load `INDICATOR_WARMUP_DAYS` (120) of extra history; indicators are computed on all of it and every trace is trimmed to start at `view_from` |
 
@@ -441,7 +441,7 @@ All functions are pure pandas — no Streamlit or DB imports.
 | `render_ranked_table` | `(df, color_range) -> None` | Renders sortable table of all stocks by return % with RdYlGn coloring |
 | `_build_export_csv` | `(df) -> bytes` | Builds in-memory CSV: symbol, name, sector, return_pct, dollar_volume, percentile_rank |
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard — True if span is strictly > 3 months |
-| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False, recap=None, db_url="", news_token="") -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, mover headline pills (`_render_mover_headlines`, a fragment; needs `news_token`), colour key, treemap. The sector dropdown is drawn by app.py |
+| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, phone=False, recap=None, db_url="", news_token="") -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, mover headline pills (`_render_mover_headlines`, a fragment; needs `news_token`), colour key, treemap. The sector dropdown is drawn by app.py |
 
 CSV export is disabled (`disabled=True`, empty data) when the date range exceeds 3 calendar months.
 
