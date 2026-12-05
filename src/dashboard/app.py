@@ -631,11 +631,13 @@ def main() -> None:
                     # Phones can't hover, so print price + return on the tiles.
                     tile_values=bool(_get_session_device()[1]),
                     recap=fetch_latest_recap(db_url),
+                    db_url=db_url,
+                    news_token=marketaux_token,
                 )
             elif name == "Sector Synopsis":
                 render_sector_synopsis_tab(df, range_label, db_url, date_from, date_to)
             elif name == "Stock Detail":
-                render_stock_detail(df, db_url, date_from, date_to)
+                render_stock_detail(df, db_url, date_from, date_to, marketaux_token)
             elif name == "News":
                 render_news_tab(df, marketaux_token)
 

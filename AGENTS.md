@@ -58,6 +58,7 @@ repo root/
 │   │   ├── stock_detail.py             # Stock Detail tab renderer + CSV export + badges
 │   │   ├── index_overlap.py            # Index Overlap tab renderer (HIDDEN — see _TABS)
 │   │   ├── news.py                     # News tab — Marketaux per-symbol headlines + sentiment
+│   │   ├── day_news.py                 # "Headlines that day": a day's move + headlines between two closes
 │   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
 │   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
@@ -76,9 +77,11 @@ repo root/
 │   ├── test_query_templates.py         # template render + ParamSpec tests
 │   ├── test_validate_sql.py            # SQL validator safety tests
 │   ├── test_ask_charts.py              # which answers get which chart
-│   └── test_narrate_recap.py           # follow-up parsing + recap facts
+│   ├── test_narrate_recap.py           # follow-up parsing + recap facts
+│   └── test_day_news.py                # headlines-that-day day pick + close times
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
+│   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
+│   └── weekly-sectors.yml              # GHA cron: Sat 12:00 UTC, fills missing sectors from Wikipedia (no paid API)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
@@ -316,7 +319,8 @@ The dashboard is split into one entry-point module and several supporting module
 | `sector_synopsis.py` | `render_sector_synopsis_tab` (entry point) + `render_sector_synopsis` (`@st.fragment`) |
 | `stock_detail.py` | `render_stock_detail` (`@st.fragment`) — symbol picker, index membership badges, candlestick chart, OHLCV CSV export, Compare-mode multi-symbol chart |
 | `index_overlap.py` | `render_index_overlap_tab` — present in code but **hidden** from the tab strip (still renderable if the tab is re-added to `_TABS`) |
-| `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips |
+| `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips; `render_article_card` is shared with `day_news.py` |
+| `day_news.py` | `render_day_headlines(symbol, row, token)` — one day's close-to-close move plus up to 3 Marketaux headlines published between the previous close and that close (4pm New York), sorted by entity match. Worded as "headlines that day", never as a cause. `biggest_move(moves)` picks the default day. Used by Stock Detail and the Heatmap movers; headlines load only on a click |
 | `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → 1-line answer, chart (`ask_charts.py`) with the table folded under it, and on the newest answer "Open in Stock Detail" buttons + suggested follow-ups. Question limits: 20 per session per hour, 300 per server per day |
 | `ask_charts.py` | `build_answer_chart(df, hint)` — horizontal bars for rankings (green/red by sign for returns), lines for time series (one per symbol, up to 8), or None when a table says it better |
 
@@ -394,6 +398,8 @@ containers); it applies the range once both dates are picked and calls
 | `fetch_available_date_bounds` | `(db_url, index_key) -> (date, date)` | Min/max bar dates (plain min/max on `ts`; `index_key` unused since all indexes share trading days); `@st.cache_data` TTL=1h |
 | `fetch_previous_trading_day` | `(db_url, before) -> date` | Latest trading day before `before`; used by the 24-hour range; TTL=1h |
 | `fetch_latest_recap` | `(db_url) -> (date, str) \| None` | Newest row of `market_recaps`; None if none or the table is missing; TTL=1h |
+| `fetch_daily_moves` | `(db_url, symbol, date_from, date_to) -> DataFrame` | Per-day `date, prev_date, close, change_pct` (adjusted close vs previous close) for days after `date_from`, newest first; TTL=1h |
+| `get_day_news_cached` | `(token, symbol, after, before) -> list[dict]` | Marketaux headlines between two times (`NewsClient.fetch_news_between`, 3 max on the free plan); `@st.cache_data` 12h |
 | `fetch_index_overlap` | `(db_url) -> DataFrame` | Per-symbol boolean index-membership flags; `@st.cache_data` TTL=3600s. Columns: `symbol`, `name`, `sector`, `in_sp500`, `in_nasdaq100`, `in_dow30` |
 | `_get_session_cache` | `() -> OrderedDict` | Returns (or creates) the treemap LRU cache from session_state |
 | `get_treemap_data_cached` | `(db_url, index_key, date_from, date_to, cache_size=24) -> DataFrame` | Session-level LRU wrapper for treemap data |
@@ -435,7 +441,7 @@ All functions are pure pandas — no Streamlit or DB imports.
 | `render_ranked_table` | `(df, color_range) -> None` | Renders sortable table of all stocks by return % with RdYlGn coloring |
 | `_build_export_csv` | `(df) -> bytes` | Builds in-memory CSV: symbol, name, sector, return_pct, dollar_volume, percentile_rank |
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard — True if span is strictly > 3 months |
-| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False, recap=None) -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, colour key, treemap. The sector dropdown is drawn by app.py |
+| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False, recap=None, db_url="", news_token="") -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, mover headline pills (`_render_mover_headlines`, a fragment; needs `news_token`), colour key, treemap. The sector dropdown is drawn by app.py |
 
 CSV export is disabled (`disabled=True`, empty data) when the date range exceeds 3 calendar months.
 
@@ -454,7 +460,7 @@ KPI row uses `st.caption` for the period label, then one HTML grid (`.ma-kpis`, 
 | Function | Signature | Purpose |
 |----------|-----------|---------|
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard (same logic as heatmap.py) |
-| `render_stock_detail` | `(df, db_url, date_from, date_to) -> None` | `@st.fragment` — symbol picker, index membership badges, indicator multiselect, candlestick chart, OHLCV CSV export |
+| `render_stock_detail` | `(df, db_url, date_from, date_to, news_token="") -> None` | `@st.fragment` — symbol picker, index membership badges, indicator multiselect, candlestick chart, OHLCV CSV export, and with `news_token` a "Headlines that day" day picker + button |
 
 Symbol selection design:
 - Stores only the raw ticker in `session_state["detail_selected_ticker"]` (not the full display label).
@@ -549,6 +555,7 @@ python -m src.backfill.backfill_10y --years 5
 python -m src.load_sectors              # apply gics_sectors.json → DB
 python -m src.load_sectors --check      # report symbols missing sectors
 python -m src.load_sectors --export     # dump DB sectors → gics_sectors.json
+python -m src.load_sectors --from-wikipedia  # fill NULL sectors from the S&P 500 page's GICS column (free; weekly in GHA)
 
 # Ask AI maintenance
 python -m src.ai.recap --dry-run        # print the latest-day recap without storing it

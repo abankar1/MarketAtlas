@@ -282,6 +282,39 @@ def fetch_previous_trading_day(db_url: str, before: dt.date) -> dt.date | None:
     return row[0] if row else None
 
 
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
+def fetch_daily_moves(
+    db_url: str, symbol: str, date_from: dt.date, date_to: dt.date,
+) -> pd.DataFrame:
+    """
+    One row per trading day after `date_from` up to `date_to`, newest first:
+    date, prev_date, close, change_pct (adjusted close vs the previous
+    close, so split days don't show up as fake moves). Days after
+    date_from are exactly the moves that make up the range's return.
+    """
+    q = """
+    WITH b AS (
+      SELECT ts, close, adj_close,
+             LAG(adj_close) OVER (ORDER BY ts) AS prev_adj,
+             LAG(ts)        OVER (ORDER BY ts) AS prev_ts
+      FROM public.daily_bars
+      WHERE symbol = %(symbol)s
+        AND ts >= %(ts_from)s - INTERVAL '14 days'
+        AND ts <  %(ts_to)s
+    )
+    SELECT (ts AT TIME ZONE 'UTC')::date      AS date,
+           (prev_ts AT TIME ZONE 'UTC')::date AS prev_date,
+           close::float8                      AS close,
+           ((adj_close - prev_adj) / NULLIF(prev_adj, 0) * 100)::float8 AS change_pct
+    FROM b
+    WHERE ts >= %(ts_from)s + INTERVAL '1 day' AND prev_adj IS NOT NULL
+    ORDER BY ts DESC
+    """
+    bounds = utc_day_bounds(date_from, date_to)
+    with connect(db_url) as conn:
+        return pd.read_sql(q, conn, params={"symbol": symbol, **bounds})
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_latest_recap(db_url: str) -> tuple[dt.date, str] | None:
     """
@@ -485,3 +518,18 @@ def get_news_cached(
         )
 
     return _fetch_news_data(token, symbol, limit)
+
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False, max_entries=200)
+def get_day_news_cached(
+    token: str, symbol: str, after: dt.datetime, before: dt.datetime,
+) -> list[dict]:
+    """
+    Headlines about `symbol` published between two closes (process-wide
+    cache, 12h). Callers fetch only on a click, so browsing never spends
+    the Marketaux daily quota by itself.
+    """
+    a, b = (t.astimezone(dt.timezone.utc) for t in (after, before))
+    _news_log(f"DAY FETCH: symbol={symbol} {a:%Y-%m-%d %H:%M} → {b:%Y-%m-%d %H:%M} UTC")
+    return NewsClient(token=token).fetch_news_between(symbol, after, before, limit=3)

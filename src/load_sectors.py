@@ -10,14 +10,21 @@ Usage:
     python -m src.load_sectors                # apply sectors from file
     python -m src.load_sectors --check        # show unclassified symbols without writing
     python -m src.load_sectors --export       # dump current DB sectors to the file
+    python -m src.load_sectors --from-wikipedia
+        # fill missing sectors from the GICS Sector column of Wikipedia's
+        # S&P 500 table (free; never overwrites a sector). Run weekly by
+        # .github/workflows/weekly-sectors.yml.
 """
 from __future__ import annotations
 
 import argparse
 import json
+from io import StringIO
 from pathlib import Path
 
+import pandas as pd
 import psycopg
+import requests
 
 from src.config.settings import load_settings
 from src.db.connection import connect
@@ -72,6 +79,50 @@ def check_unclassified(conn: psycopg.Connection, mapping: dict[str, str]) -> lis
     return missing
 
 
+def wikipedia_sectors(timeout_s: int = 30) -> dict[str, str]:
+    """
+    {symbol: GICS sector} from Wikipedia's S&P 500 table. (The NASDAQ-100
+    page uses ICB industries and the Dow page its own sector names, so only
+    the S&P 500 table is used.) Symbols are normalised like the constituent
+    sync (BRK.B → BRK-B).
+    """
+    from src.services.constituent_sync import WIKIPEDIA_URLS, _USER_AGENT
+
+    resp = requests.get(
+        WIKIPEDIA_URLS["sp500"], headers={"User-Agent": _USER_AGENT}, timeout=timeout_s,
+    )
+    resp.raise_for_status()
+    table = pd.read_html(StringIO(resp.text), attrs={"id": "constituents"})[0]
+    cols = {str(c).lower(): c for c in table.columns}
+    sym_col = cols.get("symbol") or cols.get("ticker")
+    sec_col = cols.get("gics sector")
+    if sym_col is None or sec_col is None:
+        raise ValueError(f"unexpected S&P 500 table columns: {list(table.columns)}")
+    return {
+        str(sym).strip().upper().replace(".", "-"): str(sec).strip()
+        for sym, sec in zip(table[sym_col], table[sec_col])
+        if str(sec).strip() in GICS_SECTORS
+    }
+
+
+def fill_from_wikipedia(conn: psycopg.Connection) -> list[tuple[str, str]]:
+    """Set sectors that are NULL in the DB from Wikipedia. Returns what was set."""
+    remote = wikipedia_sectors()
+    rows = conn.execute(
+        "SELECT symbol FROM public.assets WHERE gics_sector IS NULL ORDER BY symbol;"
+    ).fetchall()
+    filled = [(sym, remote[sym]) for (sym,) in rows if sym in remote]
+    with conn.cursor() as cur:
+        for sym, sector in filled:
+            cur.execute(
+                "UPDATE public.assets SET gics_sector = %s "
+                "WHERE symbol = %s AND gics_sector IS NULL;",
+                (sector, sym),
+            )
+    conn.commit()
+    return filled
+
+
 def export_sectors(conn: psycopg.Connection) -> dict[str, str]:
     """Dump current DB sectors to the mapping file."""
     rows = conn.execute(
@@ -95,11 +146,33 @@ def main() -> int:
         action="store_true",
         help="Export current DB sectors to data/gics_sectors.json",
     )
+    parser.add_argument(
+        "--from-wikipedia",
+        action="store_true",
+        help="Fill missing sectors from Wikipedia's S&P 500 table (free)",
+    )
     args = parser.parse_args()
 
     settings = load_settings()
 
     with connect(settings.db_url) as conn:
+
+        if args.from_wikipedia:
+            filled = fill_from_wikipedia(conn)
+            print(f"Filled {len(filled)} missing sector(s) from Wikipedia.")
+            for sym, sector in filled:
+                print(f"  {sym}: {sector}")
+            still = conn.execute(
+                "SELECT symbol FROM public.assets a WHERE gics_sector IS NULL "
+                "AND (EXISTS (SELECT 1 FROM public.sp500_constituents s WHERE s.symbol = a.symbol AND s.is_active IS NOT FALSE) "
+                "  OR EXISTS (SELECT 1 FROM public.nasdaq100_constituents n WHERE n.symbol = a.symbol AND n.is_active IS NOT FALSE) "
+                "  OR EXISTS (SELECT 1 FROM public.dow30_constituents d WHERE d.symbol = a.symbol AND d.is_active IS NOT FALSE)) "
+                "ORDER BY symbol;"
+            ).fetchall()
+            if still:
+                print(f"Still without a sector (not in the S&P 500 table): "
+                      f"{', '.join(r[0] for r in still)}")
+            return 0
 
         if args.export:
             mapping = export_sectors(conn)
