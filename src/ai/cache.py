@@ -142,7 +142,11 @@ _AI_SQL_CACHE = TTLCache()
 #       updated and a Python post-processor enforces the format.
 #   v6 (2026-11-09): SQL prompt describes the database as plain PostgreSQL;
 #       the date-filter rule is reworded without vendor-specific terms.
-PROMPT_VERSION = "v6"
+#   v7 (2026-12-05): five new templates (symbols_performance,
+#       symbol_price_history, symbols_52w_range, new_52w_highs_lows,
+#       sector_performance); top_movers_by_period gained direction + sector;
+#       narrate also returns suggested follow-up questions.
+PROMPT_VERSION = "v7"
 
 
 # ---------------------------------------------------------------------------

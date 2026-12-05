@@ -50,6 +50,9 @@ The header line under the title shows how fresh the prices are ("Prices as of Fr
 
 The main view. Every stock in the selected universe appears as a rectangle sized by its dollar volume. Tiles are colored by **percentile rank** of return % within the visible universe — worst performer red, best green — so a single outlier (e.g. a +300% mover) doesn't wash everything else into the same boundary colour. A small **Worst → Best** key sits above the treemap.
 
+**Market recap**
+At the top of the tab, a short AI-written paragraph sums up the latest trading day: how many stocks rose and fell, the leading and lagging sectors, and the standout moves. It is written once by the update job from that day's prices, so it describes the whole market (not your filters) and only states what the numbers show: no reasons, predictions or advice.
+
 **Top movers strip**
 Above the treemap, a compact strip shows the top 5 gainers (▲) and bottom 5 (▼), each with its latest close and its change over the selected range in percent and dollars.
 
@@ -161,9 +164,17 @@ Type any question and press Enter. The submission UI is chat-style:
 
 Each answer card includes:
 - A 1-line plain-English summary at the top
-- The result table (sortable, capped at 1,000 rows)
+- A chart when one helps: bars for rankings (green up, red down) and lines for prices over time (one per stock, shown as % change when there are several)
+- The result table (sortable, capped at 1,000 rows); when there's a chart, it sits folded under **Data**
 - A subtle "instant response" hint when the AI decision came from cache (no new API call)
 - A row count and duration in milliseconds
+
+The newest answer also offers:
+- **Open in Stock Detail**: buttons for up to five of its stocks; one click switches to the Stock Detail tab with that stock selected
+- Two or three suggested follow-up questions; click one to ask it
+
+**Limits**
+To keep the public app's AI costs bounded, each visitor can ask 20 questions an hour, and the app answers up to 300 questions a day in total. Example chips and follow-up buttons count as questions.
 
 **Multi-turn memory**
 The last few turns are carried into each new question, so follow-ups work:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sys
+import threading
+import time
 
 import pandas as pd
 import streamlit as st
@@ -43,7 +45,77 @@ from src.db.readonly import (
     execute_safe,
     validate_sql,
 )
-from src.db.repositories import log_nl_query
+from src.db.repositories import log_nl_query, log_usage_event
+from src.dashboard.ask_charts import build_answer_chart
+from src.dashboard.data import fetch_index_overlap
+
+
+# Question limits. The app is public and every question can cost Anthropic
+# calls, so each browser session gets a rolling hourly cap and the whole
+# server a daily one (counted in-process; resets on restart).
+_SESSION_LIMIT_PER_HOUR = 20
+_DAILY_LIMIT = 300
+_daily_lock = threading.Lock()
+_daily_count: dict[str, int] = {}
+
+
+def _check_limits() -> str | None:
+    """Count one question; return a message if it is over a limit."""
+    now = time.time()
+    times = [t for t in st.session_state.get("_ask_times", []) if now - t < 3600]
+    if len(times) >= _SESSION_LIMIT_PER_HOUR:
+        wait = int((3600 - (now - times[0])) // 60) + 1
+        st.session_state["_ask_times"] = times
+        return (
+            f"You've asked {_SESSION_LIMIT_PER_HOUR} questions in the last hour. "
+            f"Please try again in about {wait} minute{'s' if wait != 1 else ''}."
+        )
+    today = dt.date.today().isoformat()
+    with _daily_lock:
+        if today not in _daily_count:
+            _daily_count.clear()          # drop earlier days
+            _daily_count[today] = 0
+        if _daily_count[today] >= _DAILY_LIMIT:
+            return "Ask AI has reached today's question limit. Please try again tomorrow."
+        _daily_count[today] += 1
+    times.append(now)
+    st.session_state["_ask_times"] = times
+    return None
+
+
+# Index dropdown label → membership column in fetch_index_overlap.
+_INDEX_MEMBER_COL = {
+    "S&P 500": "in_sp500", "NASDAQ-100": "in_nasdaq100", "Dow 30": "in_dow30",
+}
+
+
+def _open_in_stock_detail(symbol: str, db_url: str) -> None:
+    """Button callback: switch to Stock Detail with `symbol` selected."""
+    st.session_state["detail_selected_ticker"] = symbol
+    st.session_state["detail_chart_mode"] = "Candlestick"
+    # Stock Detail lists the selected index only; widen it if needed.
+    col = _INDEX_MEMBER_COL.get(st.session_state.get("index_choice", ""))
+    if col:
+        try:
+            overlap = fetch_index_overlap(db_url)
+            member = overlap.loc[overlap["symbol"] == symbol, col]
+            if member.empty or not bool(member.iloc[0]):
+                st.session_state["index_choice"] = "All indexes"
+        except Exception:
+            st.session_state["index_choice"] = "All indexes"
+    st.session_state["active_tab"] = "Stock Detail"
+    st.session_state["_scroll_top_pending"] = True
+    log_usage_event(
+        db_url,
+        session_id=st.session_state.get("_session_id", "unknown"),
+        event_type="tab_change",
+        from_tab="Ask AI",
+        to_tab="Stock Detail",
+    )
+
+
+def _ask_followup(question: str) -> None:
+    st.session_state["_ask_pending_example"] = question
 
 
 # Desktop sees the full sentence-form examples — fits two columns at
@@ -154,9 +226,10 @@ def _attach_narrative(
     )
     if narration is None:
         return outcome
-    text, tokens = narration
+    text, tokens, followups = narration
     outcome["narrative"] = text
     outcome["narrative_tokens"] = tokens
+    outcome["followups"] = list(followups)
     return outcome
 
 
@@ -856,14 +929,19 @@ def render_ask_tab(
             st.warning(
                 f"Please ask a longer question (at least {_MIN_CHARS} characters)."
             )
+        elif (limit_msg := _check_limits()) is not None:
+            st.warning(limit_msg)
         else:
             pending_trimmed = candidate
 
     # ---- Render history (chat-style: oldest first, newest at the bottom) ----
     if st.session_state.ask_history:
         st.markdown("---")
-        for i, entry in enumerate(st.session_state.ask_history[-10:]):
-            _render_history_entry(entry, idx=i)
+        shown = st.session_state.ask_history[-10:]
+        for i, entry in enumerate(shown):
+            _render_history_entry(
+                entry, idx=i, db_url=db_url, latest=(i == len(shown) - 1),
+            )
         # Anchor placed AFTER the newest entry so the scroll-to-bottom
         # snippet below can bring the freshly rendered answer flush with
         # the bottom of the visible content area (just above the pinned
@@ -1072,12 +1150,17 @@ def render_ask_tab(
 
 
 
-def _render_history_entry(entry: dict, idx: int) -> None:
+def _render_history_entry(
+    entry: dict, idx: int, db_url: str = "", latest: bool = False,
+) -> None:
     """
     User-facing rendering. End users see only:
       - their question
-      - the data table (or a friendly error)
+      - the one-line answer, a chart when one helps, and the data table
+        (folded away under the chart) — or a friendly error
       - row count and timing
+      - on the newest answer: buttons that open its stocks in Stock Detail
+        and suggested follow-up questions
 
     Developer mode (STREAMLIT_CLIENT_TOOLBAR_MODE=developer) additionally
     surfaces: routing path, template name, SQL, bound params, token usage.
@@ -1112,7 +1195,23 @@ def _render_history_entry(entry: dict, idx: int) -> None:
                 st.markdown(f"**A:** {narrative}")
 
             df = pd.DataFrame(r.rows, columns=r.columns)
-            st.dataframe(df, width="stretch", hide_index=True)
+            hint = None
+            if outcome.get("via") == "template":
+                tmpl = TEMPLATES.get(outcome.get("template_name") or "")
+                hint = tmpl.chart if tmpl else None
+            try:
+                fig = build_answer_chart(df, hint)
+            except Exception:
+                fig = None   # a chart is a nicety; the table always renders
+            if fig is not None:
+                st.plotly_chart(
+                    fig, width="stretch", key=f"ask_chart_{idx}",
+                    config={"displayModeBar": False},
+                )
+                with st.expander(f"Data ({r.row_count} rows)"):
+                    st.dataframe(df, width="stretch", hide_index=True)
+            else:
+                st.dataframe(df, width="stretch", hide_index=True)
 
             meta_parts = [f"{r.row_count} rows", f"{r.duration_ms} ms"]
             if r.truncated:
@@ -1122,6 +1221,9 @@ def _render_history_entry(entry: dict, idx: int) -> None:
                 if tokens.get("cache_read", 0) > 0:
                     meta_parts.append(f"cached {tokens['cache_read']} tok")
             st.caption(" · ".join(meta_parts))
+
+            if latest:
+                _render_next_steps(outcome, df, idx, db_url)
 
             # Dev-only: technical details (SQL + bound params)
             if _DEVELOPER_MODE:
@@ -1178,3 +1280,29 @@ def _render_history_entry(entry: dict, idx: int) -> None:
                 st.error("Something went wrong. Please try again.")
                 if _DEVELOPER_MODE:
                     st.caption(f"Detail: {outcome['msg']}")
+
+
+def _render_next_steps(outcome: dict, df: pd.DataFrame, idx: int, db_url: str) -> None:
+    """Stock Detail links for the answer's stocks, then follow-up questions."""
+    from src.ai.memory import extract_top_symbols
+
+    symbols = extract_top_symbols(list(df.columns), df.values.tolist(), max_n=5)
+    if symbols and db_url:
+        with st.container(
+            horizontal=True, key=f"ask_open_{idx}", gap="small",
+            vertical_alignment="center",
+        ):
+            st.caption("Open in Stock Detail:", width="content")
+            for sym in symbols:
+                st.button(
+                    f"{sym} ↗", key=f"ask_open_{idx}_{sym}", type="tertiary",
+                    on_click=_open_in_stock_detail, args=(sym, db_url),
+                )
+    followups = outcome.get("followups") or []
+    if followups:
+        with st.container(horizontal=True, key=f"ask_next_{idx}", gap="small"):
+            for j, q in enumerate(followups):
+                st.button(
+                    q, key=f"ask_next_{idx}_{j}", icon=":material/arrow_forward:",
+                    on_click=_ask_followup, args=(q,),
+                )

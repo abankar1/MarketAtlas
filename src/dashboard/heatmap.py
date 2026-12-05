@@ -264,12 +264,14 @@ def render_heatmap_tab(
     size_by: str = "dollar_volume",
     sectors: list[str] | None = None,
     tile_values: bool = False,
+    recap: tuple[dt.date, str] | None = None,
 ) -> None:
     """
     Render the Heatmap tab: top movers and treemap for `sectors` (all when
     empty). The sector dropdown itself is drawn by app.py in the filter row.
     `tile_values` prints price and return % on the tiles (phones, which
-    can't hover).
+    can't hover). `recap` is the stored (trading day, text) market recap,
+    shown above the movers.
     """
     selected_sectors = sectors or []
 
@@ -291,6 +293,17 @@ def render_heatmap_tab(
         plot_df = df.assign(_size=df["return_pct"].abs().clip(lower=0.01))
         values_col = "_size"
 
+    if recap is not None:
+        day, text = recap
+        # One HTML block: the stored text is escaped, then its **TICKER**
+        # bold markers become <b> tags.
+        body = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(text))
+        st.markdown(
+            f'<div class="ma-recap"><small>Market recap · {day:%a, %b} '
+            f"{day.day} close · AI-written from the day's prices</small>"
+            f"<p>{body}</p></div>",
+            unsafe_allow_html=True,
+        )
     _render_movers_strip(df, color_scale)
     st.markdown(
         '<div class="ma-legend"><span>Worst</span><i></i><span>Best</span>'

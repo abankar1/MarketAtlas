@@ -35,7 +35,9 @@ repo root/
 │   │   ├── query_templates.py          # pre-approved SQL templates + render() (Ask AI primary path)
 │   │   ├── intent_router.py            # Claude call: question → template name + params
 │   │   ├── nl_to_sql.py                # free-form NL → SQL fallback
-│   │   ├── narrate.py                  # 1-line conversational summary of a SQL result
+│   │   ├── narrate.py                  # 1-line answer + suggested follow-up questions for a SQL result
+│   │   ├── recap.py                    # daily market recap (facts in SQL, 2-3 AI sentences) → market_recaps
+│   │   ├── suggest_templates.py        # CLI: draft new templates from nl_queries, for human review
 │   │   ├── memory.py                   # ConversationTurn + transcript helpers (multi-turn Ask AI memory)
 │   │   └── cache.py                    # process-wide LRU+TTL caches; PROMPT_VERSION invalidation
 │   ├── marketdata/
@@ -56,7 +58,8 @@ repo root/
 │   │   ├── stock_detail.py             # Stock Detail tab renderer + CSV export + badges
 │   │   ├── index_overlap.py            # Index Overlap tab renderer (HIDDEN — see _TABS)
 │   │   ├── news.py                     # News tab — Marketaux per-symbol headlines + sentiment
-│   │   └── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
+│   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
+│   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
 │   ├── sync_constituents.py            # CLI: standalone constituent sync
 │   └── main.py                         # CLI: daily orchestrator (sync + prices)
@@ -71,7 +74,9 @@ repo root/
 │   ├── test_intent_router.py           # Routing + parsing tests
 │   ├── test_nl_to_sql_parsing.py       # response-parsing tests
 │   ├── test_query_templates.py         # template render + ParamSpec tests
-│   └── test_validate_sql.py            # SQL validator safety tests
+│   ├── test_validate_sql.py            # SQL validator safety tests
+│   ├── test_ask_charts.py              # which answers get which chart
+│   └── test_narrate_recap.py           # follow-up parsing + recap facts
 ├── .github/workflows/
 │   └── daily-update.yml                # GHA cron: market data refresh Tue–Sat at 09:00 UTC
 ├── .streamlit/
@@ -215,6 +220,20 @@ Created by `scripts/create_nl_queries_table.sql` then extended by follow-up
 migration scripts. Indexed on `ts DESC`, `status`, `path`, `template_name`, and
 `from_cache`.
 
+### `public.market_recaps`
+One AI-written market recap per trading day, shown on the Heatmap tab.
+Created on first write by `src/ai/recap.py::ensure_table()`.
+
+| Column        | Type        | Notes                                      |
+|---------------|-------------|--------------------------------------------|
+| trading_day   | DATE PK     | Latest close the recap describes           |
+| recap         | TEXT        | 2-3 sentences (Markdown, tickers in bold)  |
+| facts         | JSONB       | The numbers the model was given            |
+| model         | TEXT        |                                            |
+| input_tokens  | INTEGER     |                                            |
+| output_tokens | INTEGER     |                                            |
+| created_at    | TIMESTAMPTZ | DEFAULT now()                              |
+
 ### `public.usage_events`
 Lightweight lifecycle log: one row per session load, one row per tab click.
 Auto-created on first insert by `_ensure_usage_events_table()` in `repositories.py`.
@@ -244,6 +263,7 @@ in `repositories.py`.
 5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack request, ~6 requests for the full universe)
 6. Symbols with no bars yet → `DailyBarImporter.import_symbol()` one at a time (long first fetch)
 7. Prints the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
+8. If the top-up succeeded and an Anthropic key is set, writes the market recap for the latest full trading day (`src/ai/recap.py::run`, one Haiku call, skipped if that day already has one). A recap failure is logged and never fails the job.
 
 ### Batched Top-up (`DailyBarImporter.import_batch`)
 1. `latest_bar_dates(symbols)` → one query for every symbol's latest bar date
@@ -292,12 +312,13 @@ The dashboard is split into one entry-point module and several supporting module
 | `data.py` | `connect`, `build_universe_sql`, `fetch_treemap_data`, `fetch_available_date_bounds`, `fetch_index_overlap`, `get_treemap_data_cached`, `get_ohlcv_cached`, LRU cache helpers |
 | `charts.py` | `build_fig` (treemap), `build_detail_fig` (multi-panel candlestick), `build_compare_fig` (multi-symbol rebased) |
 | `indicators.py` | Pure-pandas indicator computations — no Streamlit or DB dependencies |
-| `heatmap.py` | `render_heatmap_tab` — top-5 / bottom-5 movers strip (one HTML grid; each card shows latest close, % and $ change), Worst→Best colour key, Finviz-style treemap. Palette selector and ranked-table view are hidden but kept in code. |
+| `heatmap.py` | `render_heatmap_tab` — market recap card (latest stored recap), top-5 / bottom-5 movers strip (one HTML grid; each card shows latest close, % and $ change), Worst→Best colour key, Finviz-style treemap. Palette selector and ranked-table view are hidden but kept in code. |
 | `sector_synopsis.py` | `render_sector_synopsis_tab` (entry point) + `render_sector_synopsis` (`@st.fragment`) |
 | `stock_detail.py` | `render_stock_detail` (`@st.fragment`) — symbol picker, index membership badges, candlestick chart, OHLCV CSV export, Compare-mode multi-symbol chart |
 | `index_overlap.py` | `render_index_overlap_tab` — present in code but **hidden** from the tab strip (still renderable if the tab is re-added to `_TABS`) |
 | `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips |
-| `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → dataframe + 1-line narrative summary |
+| `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → 1-line answer, chart (`ask_charts.py`) with the table folded under it, and on the newest answer "Open in Stock Detail" buttons + suggested follow-ups. Question limits: 20 per session per hour, 300 per server per day |
+| `ask_charts.py` | `build_answer_chart(df, hint)` — horizontal bars for rankings (green/red by sign for returns), lines for time series (one per symbol, up to 8), or None when a table says it better |
 
 ### Tab Navigation
 
@@ -372,6 +393,7 @@ containers); it applies the range once both dates are picked and calls
 | `fetch_treemap_data` | `(conn, index_key, date_from, date_to) -> DataFrame` | Core heatmap query |
 | `fetch_available_date_bounds` | `(db_url, index_key) -> (date, date)` | Min/max bar dates (plain min/max on `ts`; `index_key` unused since all indexes share trading days); `@st.cache_data` TTL=1h |
 | `fetch_previous_trading_day` | `(db_url, before) -> date` | Latest trading day before `before`; used by the 24-hour range; TTL=1h |
+| `fetch_latest_recap` | `(db_url) -> (date, str) \| None` | Newest row of `market_recaps`; None if none or the table is missing; TTL=1h |
 | `fetch_index_overlap` | `(db_url) -> DataFrame` | Per-symbol boolean index-membership flags; `@st.cache_data` TTL=3600s. Columns: `symbol`, `name`, `sector`, `in_sp500`, `in_nasdaq100`, `in_dow30` |
 | `_get_session_cache` | `() -> OrderedDict` | Returns (or creates) the treemap LRU cache from session_state |
 | `get_treemap_data_cached` | `(db_url, index_key, date_from, date_to, cache_size=24) -> DataFrame` | Session-level LRU wrapper for treemap data |
@@ -413,7 +435,7 @@ All functions are pure pandas — no Streamlit or DB imports.
 | `render_ranked_table` | `(df, color_range) -> None` | Renders sortable table of all stocks by return % with RdYlGn coloring |
 | `_build_export_csv` | `(df) -> bytes` | Builds in-memory CSV: symbol, name, sector, return_pct, dollar_volume, percentile_rank |
 | `_exceeds_three_months` | `(d_from, d_to) -> bool` | Calendar-month guard — True if span is strictly > 3 months |
-| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False) -> None` | Heatmap tab body for the selected `sectors` (all when empty): movers strip, colour key, treemap. The sector dropdown is drawn by app.py |
+| `render_heatmap_tab` | `(df, index_key, date_from, date_to, size_by="dollar_volume", sectors=None, tile_values=False, recap=None) -> None` | Heatmap tab body for the selected `sectors` (all when empty): recap card, movers strip, colour key, treemap. The sector dropdown is drawn by app.py |
 
 CSV export is disabled (`disabled=True`, empty data) when the date range exceeds 3 calendar months.
 
@@ -528,6 +550,11 @@ python -m src.load_sectors              # apply gics_sectors.json → DB
 python -m src.load_sectors --check      # report symbols missing sectors
 python -m src.load_sectors --export     # dump DB sectors → gics_sectors.json
 
+# Ask AI maintenance
+python -m src.ai.recap --dry-run        # print the latest-day recap without storing it
+python -m src.ai.recap --force          # rewrite the stored recap
+python -m src.ai.suggest_templates      # draft templates from the question log → template_suggestions.md (git-ignored)
+
 # Dashboard
 streamlit run src/dashboard/app.py
 ```
@@ -558,7 +585,7 @@ Three module-level `TTLCache` instances (12h TTL, 200 entries each) — survive 
 |-------|--------|---------|
 | `_ROUTE_CACHE` | `RouteCacheEntry(kind, name, params)` | Skip a router-Claude call on repeat questions |
 | `_AI_SQL_CACHE` | Generated SQL string | Skip an AI-SQL-generator call on repeat questions |
-| `_NARRATE_CACHE` (in `narrate.py`) | One-line narrative string | Skip a narrate-Claude call when the same question has the same result rows |
+| `_NARRATE_CACHE` (in `narrate.py`) | `(answer, follow-up questions)` | Skip a narrate-Claude call when the same question has the same result rows |
 
 All keys fold `PROMPT_VERSION` + `model_id` + `last_ticker` + `transcript_hash` + `normalised_question` so:
 - Different conversations don't collide on identical follow-ups (e.g. "their names" after different sets of symbols).
@@ -630,6 +657,10 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 21. **`PROMPT_VERSION` history is the changelog for prompt-affecting edits.** Every time prompts in `nl_to_sql.py`, `narrate.py`, or templates in `query_templates.py` change in a way that affects model output, bump `PROMPT_VERSION` in `cache.py` and add a one-line history entry. This invalidates stale cached entries deterministically — no operator action needed.
 
+22. **Ask AI has question limits.** `_check_limits()` in `ask.py` allows 20 questions per browser session per rolling hour and 300 per server process per day (in-memory; resets on restart). Example chips and follow-up buttons count too. The limits cap Anthropic spend on the public app; raise them in the constants if traffic grows.
+
+23. **The market recap is written by the daily job, not the app.** Visitors read the stored row; no page view makes an AI call. Its numbers are equal-weighted averages of member stocks, and the prompt forbids calling them index returns, giving reasons, predicting or advising.
+
 ---
 
 ## AI Layer
@@ -640,7 +671,9 @@ Claude integration is organized under `src/ai/`:
 - `query_templates.py` — registry of **pre-approved parameterized SQL templates** (the Ask AI tab primary path). Each `QueryTemplate` declares a `name`, `description`, `sql` (with psycopg `%(name)s` placeholders for strings/dates and `{name}` placeholders for ints/floats), a typed `ParamSpec` per param (allowlist for sectors / indices, min/max for numerics, regex for symbols), and 1-3 NL examples. `render(template_name, params)` validates every param then returns `(sql, bound_params)`. Module import runs every template through sqlglot to catch authoring bugs at startup.
 - `intent_router.py` — single Claude call that maps a question to either a template name + extracted params, or `null` (no match). The model **never sees the SQL bodies of templates** — only their names, descriptions, and NL examples. Output is JSON wrapped in `<json>...</json>` tags. Accepts `recent_turns` for multi-turn context.
 - `nl_to_sql.py` — free-form NL→SQL **fallback** generator (used only when the router returns `null`). Holds the system prompt with schema DDL + 11-sector GICS enum + few-shot examples including a CANNOT_ANSWER refusal (sentence-cased, sentence-terminated).
-- `narrate.py` — `summarize(client, question, columns, rows, last_ticker=None, recent_turns=None)`: a short Haiku call that turns SQL result rows into a 1-2 sentence answer in stock context. Cached on `(question, columns, rows-hash, last_ticker, transcript_hash)`. The system prompt also instructs the narrator to optionally append a "See the **Stock Detail** tab for the full chart." pointer when another tab would show meaningfully more.
+- `narrate.py` — `summarize(client, question, columns, rows, last_ticker=None, recent_turns=None) -> (answer, tokens, followups)`: a short Haiku call that turns SQL result rows into a 1-2 sentence answer in stock context, plus 2-3 suggested follow-up questions (answerable from price/volume/sector/index data only), returned as `<answer>` / `<followups>` and parsed by `parse_response()`. Cached on `(question, columns, rows-hash, last_ticker, transcript_hash)`. The system prompt also instructs the narrator to optionally append a "See the **Stock Detail** tab for the full chart." pointer when another tab would show meaningfully more.
+- `recap.py` — daily market recap. `compute_facts(conn)` gets each constituent's latest-day return, close and volume vs its 20-day average in one query; `summarize_rows()` turns them into breadth, equal-weighted averages by index and sector, top/bottom 5 and volume spikes; `write_recap()` has Haiku write 2-3 sentences from those facts only; `run()` stores them in `market_recaps`. Called by `src/main.py` after each update.
+- `suggest_templates.py` — CLI for growing the template registry. Pulls questions from `nl_queries` that no template answered, re-routes them through the current router to drop ones already covered, then has Claude group the rest and draft `QueryTemplate` code into `template_suggestions.md`. Drafts are for review only; nothing is applied automatically.
 - `memory.py` — `ConversationTurn` dataclass + `format_transcript()` and `transcript_hash()` helpers. The Ask AI tab keeps a sliding window of `MAX_TURNS=3` recent turns (each = `{question, top_symbols, summary}`) in `st.session_state.ask_recent_turns`; the transcript is injected into router / nl_to_sql / narrate prompts so referential follow-ups like "their names" resolve when `last_ticker` alone isn't enough.
 - `cache.py` — process-wide LRU+TTL cache (12h TTL, 200 entries each) for two surfaces: (a) the router's decision (`{template, params}` or `miss`) and (b) the AI-SQL generator's output SQL. Keys fold `PROMPT_VERSION` + `model_id` + `last_ticker` + `transcript_hash` + `normalised_question`. Repeat questions skip the API call entirely; cached entries log `input_tokens=0` so audit reports show free queries clearly. The cache holds *only* the LLM's decision — actual SQL still runs against current DB state every time. **Bumping `PROMPT_VERSION` invalidates every stale entry on the next deploy without a manual cache clear** — a one-character change is enough.
 
@@ -651,7 +684,7 @@ The Ask AI tab orchestrator (`src/dashboard/ask.py::_run_query`):
    a. `query_templates.render(name, params)` validates params, returns `(sql, bound_params)`.
    b. `execute_safe(db_url_readonly, sql, bound_params=...)` runs on the readonly role.
    c. `log_nl_query(..., path='template', template_name=..., template_params=...)`.
-   d. `_attach_narrative(...)` calls `narrate.summarize(...)` for the 1-line summary.
+   d. `_attach_narrative(...)` calls `narrate.summarize(...)` for the 1-line summary and follow-up questions.
 3. **AI-SQL fallback** (`RoutingMiss`):
    a. `lookup_ai_sql` then `generate_sql(client, question, last_ticker=..., recent_turns=...)` (raises `CannotAnswerError` / `GenerationError`).
    b. `validate_sql(sql)` (sqlglot — raises `UnsafeSQLError`).

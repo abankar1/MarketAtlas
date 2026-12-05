@@ -118,7 +118,7 @@ ABSOLUTE RULES:
    But if the user states an explicit number, use that.
 7. FOLLOW-UPS: The user message may begin with a
    <previous_context>previously discussed ticker: XYZ</previous_context>
-   line. Use that ticker for `symbol` ONLY when the new question is a
+   line. Use that ticker for `symbol` / `symbols` ONLY when the new question is a
    referential follow-up with no ticker, company, sector, or index of its
    own — e.g. "what about volume?", "and the highs?", "how about 90 days?".
    If the new question names ANY ticker, company, sector, or index, ignore
@@ -132,6 +132,13 @@ ABSOLUTE RULES:
    actually answers the question. Do not stretch a template just because
    one of its params (e.g. `days`) happens to fit a phrase in the
    question.
+9. DIRECTION: "decliners", "losers", "laggards", "fell the most", "worst"
+   mean direction "worst" in top_movers_by_period. Never answer a question
+   about decliners with sector_movers_with_min_return (gainers only).
+10. TICKER LISTS: `symbols` is a comma-separated list with no spaces, using
+   tickers the user named or a well-known group spelled out in the param
+   description. Convert company names to tickers only when certain
+   (Apple → AAPL, Tesla → TSLA); otherwise output {{"template": null}}.
 
 Available index-key mapping (string → INDEX_KEYS):
   S&P 500          → "sp500"
@@ -151,6 +158,31 @@ Examples:
 <example>
 <question>Which Health Care stocks in the S&P 500 are up more than 10% in the last 30 days?</question>
 <json>{{"template": "sector_movers_with_min_return", "params": {{"sector": "Health Care", "index": "sp500", "days": 30, "min_return_pct": 10}}}}</json>
+</example>
+
+<example>
+<question>Energy's biggest decliners this week</question>
+<json>{{"template": "top_movers_by_period", "params": {{"index": "all", "days": 7, "top_n": 10, "direction": "worst", "sector": "Energy"}}}}</json>
+</example>
+
+<example>
+<question>How are the Magnificent 7 doing this month?</question>
+<json>{{"template": "symbols_performance", "params": {{"symbols": "AAPL,MSFT,GOOGL,AMZN,NVDA,META,TSLA", "days": 30}}}}</json>
+</example>
+
+<example>
+<question>Chart Tesla over the last 6 months</question>
+<json>{{"template": "symbol_price_history", "params": {{"symbols": "TSLA", "days": 182}}}}</json>
+</example>
+
+<example>
+<question>S&P 500 stocks at new 52-week lows this week</question>
+<json>{{"template": "new_52w_highs_lows", "params": {{"index": "sp500", "kind": "low", "days": 7, "top_n": 50}}}}</json>
+</example>
+
+<example>
+<question>Which sectors are doing best over the past month?</question>
+<json>{{"template": "sector_performance", "params": {{"index": "all", "days": 30}}}}</json>
 </example>
 
 <example>
@@ -191,11 +223,11 @@ Examples:
 <example>
 <question><previous_context>previously discussed ticker: GOOGL</previous_context>
 has it been any better in the last year?</question>
-<json>{{"template": null}}</json>
+<json>{{"template": "symbols_performance", "params": {{"symbols": "GOOGL", "days": 365}}}}</json>
 </example>
 
 <example>
-<question>How is AAPL doing this year?</question>
+<question>What was the average daily return of AAPL on Mondays in 2025?</question>
 <json>{{"template": null}}</json>
 </example>
 """

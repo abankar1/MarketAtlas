@@ -149,6 +149,17 @@ def main() -> None:
         print(f"Summary: {current}/{total} symbols have data through {last_day}")
         if failed:
             print("Failed:", ", ".join(failed))
+
+        # Market recap shown on the Heatmap tab: one AI call per run, stored
+        # so visitors don't trigger any. Never fails the job.
+        if not batch_failed and settings.anthropic_api_key:
+            try:
+                from src.ai.recap import run as write_recap
+
+                write_recap(conn, settings.anthropic_api_key, settings.anthropic_model)
+            except Exception as e:
+                conn.rollback()
+                print(f"Recap: skipped ({_redact(e)})")
         # A failed batch means nothing was updated — fail the job so it
         # shows up in Actions. A single new symbol Marketstack can't serve
         # yet (e.g. a fresh ticker) shouldn't turn every run red.

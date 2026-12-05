@@ -47,6 +47,7 @@ from src.dashboard.data import (  # noqa: E402
     _get_session_cache,
     fetch_available_date_bounds,
     fetch_index_overlap,
+    fetch_latest_recap,
     fetch_previous_trading_day,
     get_treemap_data_cached,
 )
@@ -177,6 +178,15 @@ h1 { padding-top: 0 !important; padding-bottom: 0 !important; }
   background: linear-gradient(90deg, #a11318, #3a3f42 50%, #26a113);
 }
 
+/* Heatmap: market recap */
+.ma-recap {
+  padding: 0.45rem 0.75rem; border-radius: 6px; margin-bottom: 0.35rem;
+  border-left: 3px solid rgba(197, 57, 72, 0.55);
+  background: rgba(127, 127, 127, 0.06);
+}
+.ma-recap small { display: block; opacity: 0.65; font-size: 0.75rem; }
+.ma-recap p { margin: 0.1rem 0 0; font-size: 0.92rem; line-height: 1.45; }
+
 /* Sector Synopsis: headline numbers */
 .ma-kpis {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -189,6 +199,7 @@ h1 { padding-top: 0 !important; padding-bottom: 0 !important; }
   .block-container { padding: 1rem 0.75rem 1.5rem; }
   h1 { font-size: 1.6rem !important; }
   .ma-legend-note { display: none; }
+  .ma-recap p { font-size: 0.85rem; }
   /* Filter row: sectors on its own line, index + time range share the next. */
   .st-key-filter_row .st-key-heatmap_sector_filter {
     flex: 1 1 100% !important; width: 100% !important; max-width: 100% !important;
@@ -619,6 +630,7 @@ def main() -> None:
                     sectors=st.session_state.get("heatmap_sector_filter", []),
                     # Phones can't hover, so print price + return on the tiles.
                     tile_values=bool(_get_session_device()[1]),
+                    recap=fetch_latest_recap(db_url),
                 )
             elif name == "Sector Synopsis":
                 render_sector_synopsis_tab(df, range_label, db_url, date_from, date_to)
@@ -631,6 +643,16 @@ def main() -> None:
     # dropdown sets the flag in its on_change callback.
     if st.session_state.pop("_custom_dialog_open", False):
         _custom_range_dialog(min_day, end_max_day, (date_from, date_to))
+
+    # Ask AI's "Open in Stock Detail" switches tabs from far down the page;
+    # bring the new tab's top into view.
+    if st.session_state.pop("_scroll_top_pending", False):
+        st.html(
+            "<script>const c=window.parent.document.querySelector("
+            "'[data-testid=\"stAppScrollToBottomContainer\"]');"
+            "if(c){c.scrollTop=0}</script>",
+            unsafe_allow_javascript=True,
+        )
 
 
 if __name__ == "__main__":
