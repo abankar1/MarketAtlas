@@ -78,7 +78,7 @@ repo root/
 │   ├── test_ask_charts.py              # which answers get which chart
 │   └── test_narrate_recap.py           # follow-up parsing + recap facts
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh Tue–Sat at 09:00 UTC
+│   └── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
@@ -260,7 +260,7 @@ in `repositories.py`.
 2. For newly added symbols, calls `ensure_sectors()` for classification
 3. Fetches active symbols from all three index tables
 4. Deduplicates across indices
-5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack request, ~6 requests for the full universe)
+5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack call, ~6 calls; Marketstack still bills one request per symbol, ~550 per run; the run log prints both numbers)
 6. Symbols with no bars yet → `DailyBarImporter.import_symbol()` one at a time (long first fetch)
 7. Prints the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
 8. If the top-up succeeded and an Anthropic key is set, writes the market recap for the latest full trading day (`src/ai/recap.py::run`, one Haiku call, skipped if that day already has one). A recap failure is logged and never fails the job.

@@ -1,9 +1,11 @@
 name: Daily market data update
 
-# One run after every US trading day: Tuesday–Saturday early morning UTC
-# picks up the Monday–Friday closes, so each weekday's close is in the app
-# before the next workday begins. Symbols are fetched 100 per Marketstack
-# request, so a run costs about 6 requests (~130/month).
+# Three runs a week, early morning UTC on Tuesday, Thursday and Saturday.
+# Each run fetches every day since the last one, so Monday, Wednesday and
+# Friday closes show up the next morning and Tuesday/Thursday closes a day
+# later. Marketstack bills one request per symbol (even with 100 symbols
+# in one call), so a run costs about 550 requests: ~7,150 a month, inside
+# the Basic plan's 10,000. A daily schedule (~12,000) would not fit.
 #
 # GitHub cron runs in UTC and DOES NOT honor DST; the schedule may drift
 # by an hour twice a year. Acceptable for an early-morning batch.
@@ -11,7 +13,7 @@ name: Daily market data update
 # `workflow_dispatch` lets you trigger an ad-hoc run from the Actions tab.
 on:
   schedule:
-    - cron: "0 9 * * 2-6"  # Tue–Sat 09:00 UTC = 1 AM PST / 2 AM PDT
+    - cron: "0 9 * * 2,4,6"  # Tue/Thu/Sat 09:00 UTC = 1 AM PST / 2 AM PDT
   workflow_dispatch:
 
 # Avoid stacking two runs if a previous one is still going (e.g. retries).

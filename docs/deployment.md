@@ -67,10 +67,12 @@ variables → Actions**, add:
 
 `DB_URL_READONLY` is not needed here — only the dashboard uses it.
 
-`.github/workflows/daily-update.yml` runs from `main` Tuesday–Saturday at
-09:00 UTC, picking up each weekday's close. Symbols are fetched 100 per
-Marketstack request, so a run costs about 6 requests (~130 a month). That is
-over the Marketstack free plan's 100, so use the **Basic** plan (10,000 a month).
+`.github/workflows/daily-update.yml` runs from `main` on Tuesday, Thursday and
+Saturday at 09:00 UTC, fetching every day since the last run. Marketstack bills
+one request per symbol, even when 100 symbols share one call, so a run costs
+about 550 requests (~7,150 a month). That needs the **Basic** plan (10,000 a
+month); a daily schedule (~12,000) would go over it. Manual runs cost the same,
+so use them sparingly.
 
 To test it: **Actions → Daily market data update → Run workflow**.
 
@@ -111,8 +113,9 @@ To test it: **Actions → Daily market data update → Run workflow**.
 - **Rotating secrets** — reset passwords in the Neon console (Roles), then
   update both GitHub Actions and Streamlit Cloud.
 - **Watching the daily job** — GitHub → Actions → "Daily market data update".
-  Each run logs its Marketstack request count and how many symbols are
-  current. A run fails only if the batched update fails.
+  Each run logs its Marketstack calls, the requests billed for them (one per
+  symbol, ~550 a run) and how many symbols are current. A run fails only if
+  the batched update fails.
 - **Cost watch** — Neon usage page (storage and compute-hours), the
   Marketstack dashboard (requests), and Anthropic usage.
 
