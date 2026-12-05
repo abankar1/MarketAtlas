@@ -14,7 +14,8 @@ import pandas as pd
 import streamlit as st
 
 from src.dashboard.charts import INDICATOR_WARMUP_DAYS, build_compare_fig, build_detail_fig
-from src.dashboard.data import fetch_index_overlap, get_ohlcv_cached
+from src.dashboard.data import fetch_daily_moves, fetch_index_overlap, get_ohlcv_cached
+from src.dashboard.day_news import biggest_move, day_label, render_day_headlines
 
 
 _INDEX_BADGE_STYLE = (
@@ -35,9 +36,11 @@ def render_stock_detail(
     db_url: str,
     date_from: dt.date,
     date_to: dt.date,
+    news_token: str = "",
 ) -> None:
     """
-    Render the Stock Detail panel for one symbol.
+    Render the Stock Detail panel for one symbol. With a Marketaux
+    `news_token`, a "Headlines that day" section follows the chart.
 
     Symbol selection persists across date-range changes by storing only the raw
     ticker in session_state["detail_selected_ticker"] — not the full label string
@@ -186,3 +189,43 @@ def render_stock_detail(
                 theme=None,
                 config={"displayModeBar": False},
             )
+            if news_token:
+                _render_headlines_that_day(
+                    db_url, selected_symbol, date_from, date_to, news_token,
+                )
+
+
+def _render_headlines_that_day(
+    db_url: str, symbol: str, date_from: dt.date, date_to: dt.date, token: str,
+) -> None:
+    """
+    Pick a trading day in the range (the largest move by default) and show
+    that day's move with the headlines published between the two closes.
+    Headlines load on the button click only.
+    """
+    moves = fetch_daily_moves(db_url, symbol, date_from, date_to)
+    big = biggest_move(moves)
+    if big is None:
+        return
+    st.markdown("##### Headlines that day")
+    labels = [
+        day_label(r) + ("  · largest move" if r["date"] == big["date"] else "")
+        for _, r in moves.iterrows()
+    ]
+    row = st.container(horizontal=True, vertical_alignment="bottom")
+    # index= and no key, like the symbol picker: the options change with
+    # the symbol and the range.
+    pick = row.selectbox(
+        "Trading day",
+        range(len(moves)),
+        index=int(moves.index.get_loc(big.name)),
+        format_func=labels.__getitem__,
+        filter_mode=None,
+        width=280,
+    )
+    day = moves.iloc[pick]
+    request = (symbol, day["date"].isoformat())
+    if row.button("Show headlines", icon=":material/newspaper:"):
+        st.session_state["detail_day_news"] = request
+    if st.session_state.get("detail_day_news") == request:
+        render_day_headlines(symbol, day, token)

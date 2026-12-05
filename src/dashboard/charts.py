@@ -61,8 +61,8 @@ def build_fig(
                    equal-weight or magnitude modes).
     color_scale    Any Plotly named colorscale ('RdYlGn', 'RdBu', 'Viridis', …)
     tile_values    Also print each stock's price and return % on its tile
-                   (for phones, where hovering isn't possible). Tiles too small
-                   for the text show none; tapping a sector zooms in.
+                   (the Heatmap always does, on desktop and phones). Tiles
+                   too small for the text show none; clicking a sector zooms in.
     """
     df = df.copy()
     if len(df) > 1:
