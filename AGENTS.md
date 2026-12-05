@@ -241,9 +241,9 @@ in `repositories.py`.
 2. For newly added symbols, calls `ensure_sectors()` for classification
 3. Fetches active symbols from all three index tables
 4. Deduplicates across indices
-5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack call, ~6 calls; Marketstack still bills one request per symbol, ~550 per run)
+5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack call, ~6 calls; Marketstack still bills one request per symbol, ~550 per run; the run log prints both numbers)
 6. Symbols with no bars yet → `DailyBarImporter.import_symbol()` one at a time (long first fetch)
-7. Prints the Marketstack call count and billed request count (one per symbol), and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
+7. Prints the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
 
 ### Batched Top-up (`DailyBarImporter.import_batch`)
 1. `latest_bar_dates(symbols)` → one query for every symbol's latest bar date
