@@ -45,6 +45,7 @@ repo root/
 │   ├── services/
 │   │   ├── constituent_sync.py         # live sync from Wikipedia constituent tables
 │   │   ├── daily_bar_importer.py       # incremental OHLCV importer
+│   │   ├── split_adjuster.py           # rescales adj_* of bars stored before a split
 │   │   └── sector_classifier.py        # GICS sector logic + Claude API fallback
 │   ├── backfill/
 │   │   └── backfill_10y.py             # one-time historical backfill
@@ -63,6 +64,7 @@ repo root/
 │   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
 │   ├── sync_constituents.py            # CLI: standalone constituent sync
+│   ├── fix_splits.py                   # CLI: one-off split repair (dry run by default)
 │   └── main.py                         # CLI: daily orchestrator (sync + prices)
 ├── data/
 │   └── gics_sectors.json               # static {symbol: gics_sector} map (532 symbols)
@@ -72,6 +74,8 @@ repo root/
 │   └── database-setup.md               # Table + read-only role SQL
 ├── tests/
 │   ├── test_ai_cache.py                # Cache key + TTL tests
+│   ├── test_batch_import.py            # batched Marketstack top-up
+│   ├── test_split_adjuster.py          # split detection + importer hook
 │   ├── test_intent_router.py           # Routing + parsing tests
 │   ├── test_nl_to_sql_parsing.py       # response-parsing tests
 │   ├── test_query_templates.py         # template render + ParamSpec tests
@@ -265,14 +269,14 @@ in `repositories.py`.
 4. Deduplicates across indices
 5. Symbols that already have bars → `DailyBarImporter.import_batch()` (100 symbols per Marketstack call, ~6 calls; Marketstack still bills one request per symbol, ~550 per run; the run log prints both numbers)
 6. Symbols with no bars yet → `DailyBarImporter.import_symbol()` one at a time (long first fetch)
-7. Prints the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
+7. Prints any splits rescaled this run, the Marketstack request count and how many symbols are current through the latest trading day. Exits non-zero only if the batched top-up fails; a single unservable new ticker does not fail the job. API keys are redacted from error output.
 8. If the top-up succeeded and an Anthropic key is set, writes the market recap for the latest full trading day (`src/ai/recap.py::run`, one Haiku call, skipped if that day already has one). A recap failure is logged and never fails the job.
 
 ### Batched Top-up (`DailyBarImporter.import_batch`)
 1. `latest_bar_dates(symbols)` → one query for every symbol's latest bar date
 2. Sort symbols by latest date and chunk into groups of 100 (`MarketDataClient.MAX_SYMBOLS_PER_REQUEST`) so one lagging symbol doesn't widen the date range for the others
 3. Per chunk: `client.fetch_eod_batch(chunk, oldest_latest - 3 days, today)` → one request unless the result exceeds 1000 rows
-4. Rows grouped by their `symbol` field (dot class shares like `BRK.B` mapped back to `BRK-B`), then upserted per symbol; one commit per chunk
+4. Rows grouped by their `symbol` field (dot class shares like `BRK.B` mapped back to `BRK-B`), then upserted per symbol (`_store`, which also runs the split check below); one commit per chunk
 
 ### Constituent Sync (`src/services/constituent_sync.py`)
 1. `fetch_remote(index_name)` → HTTP GET Wikipedia page, parse table with `id="constituents"` via `pandas.read_html`, normalize symbols (BRK.B → BRK-B)
@@ -291,9 +295,29 @@ Dry run skips steps 4–5 but still runs `ensure_schema()`.
 4. `client.fetch_daily(symbol, days)` → Marketstack EOD API
 5. `repositories.upsert_asset()` → updates metadata
 6. `repositories.upsert_daily_bars()` → bulk upsert via `executemany`
-7. `conn.commit()`
+7. Split check: for each fetched bar with a detectable `split_factor` (≥1.5× or ≤1/1.5×) that isn't already stored with that factor, `split_adjuster.fix_symbol()` rescales the older bars still on the pre-split scale (same transaction). Recorded in `importer.split_fixes`
+8. `conn.commit()`
 
 Max days per request: 1000.
+
+### Split adjustment (`src/services/split_adjuster.py`)
+Marketstack adjusts older bars for a split only in data it serves after the
+split, and the importer never refetches old bars, so their `adj_*` values stay
+on the old scale. Repair is local, from stored data only:
+`adj_open/high/low/close /= factor`, `adj_volume *= factor`.
+
+`find_stale_rows(bars, split_dates=None) -> {ts: divisor}` walks back from
+each split row (newest first) comparing each row's `adj_close` with its
+corrected newer neighbour. A jump within ±15% of the factor starts a stale
+block (only within `WINDOW_DAYS`=366 before the split row; the real jump is
+often days or months before the dated split row); the block ends when a row is
+back on the corrected scale (patchy refetched rows); the walk stops at a gap
+of more than 30 days (reused tickers). Factors under 1.5× (spin-off
+adjustments like 1.03) are skipped because a normal daily move is that big.
+A fixed series has no jump left, so re-running finds nothing.
+
+`python -m src.fix_splits` applies the same check to every stored split; dry
+run by default, `--apply` writes (one commit per symbol).
 
 ### Dashboard Data Query (`src/dashboard/data.py → fetch_treemap_data`)
 SQL pattern:
@@ -551,6 +575,11 @@ python -m src.sync_constituents --skip-sector
 python -m src.backfill.backfill_10y
 python -m src.backfill.backfill_10y --years 5
 
+# Split repair (no Marketstack calls)
+python -m src.fix_splits                # dry run: symbols + row counts
+python -m src.fix_splits --symbol SNDK  # one symbol
+python -m src.fix_splits --apply        # write
+
 # Sector management
 python -m src.load_sectors              # apply gics_sectors.json → DB
 python -m src.load_sectors --check      # report symbols missing sectors
@@ -667,6 +696,8 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 22. **Ask AI has question limits.** `_check_limits()` in `ask.py` allows 20 questions per browser session per rolling hour and 300 per server process per day (in-memory; resets on restart). Example chips and follow-up buttons count too. The limits cap Anthropic spend on the public app; raise them in the constants if traffic grows.
 
 23. **The market recap is written by the daily job, not the app.** Visitors read the stored row; no page view makes an AI call. Its numbers are equal-weighted averages of member stocks, and the prompt forbids calling them index returns, giving reasons, predicting or advising.
+
+24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
 ---
 
