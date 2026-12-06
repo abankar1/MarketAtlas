@@ -127,10 +127,15 @@ def load_message(data: Any) -> Any:
 
 # ---- files ------------------------------------------------------------------
 
+def _scrub(text: str) -> str:
+    """The SDK's init message carries the working folder: keep the home path out."""
+    return text.replace(str(Path.home()), "~")
+
+
 def save(path: Path, cassette: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cassette, indent=1, ensure_ascii=False) + "\n")
+    tmp.write_text(_scrub(json.dumps(cassette, indent=1, ensure_ascii=False)) + "\n")
     tmp.replace(path)
     return path
 
