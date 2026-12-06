@@ -6,7 +6,7 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-06T03:40:21Z"
+timestamp: "2026-12-06T04:15:00Z"
 ---
 
 # Ask AI research mode: how data flows through the system
@@ -385,13 +385,10 @@ These keys go only in a local `src/config/configuration.json`; leave them out of
 | `research_record` | `false` | Save each live research run as a cassette |
 | `research_replay` | `false` | Answer research questions from cassettes; no Claude calls |
 
-Setup:
+Setup: pull the model once with `ollama pull qwen3.8:27b`, set the keys above, then start the dashboard with `./start.sh`. With `local_model` set it starts Ollama if needed (and stops it on exit); with `research_agents` on it installs `requirements-research.txt`. To check the router on the local model (free):
 
 ```bash
-ollama run qwen3.8:27b "hi"                               # start Ollama, warm the model
-.venv/bin/pip install -r requirements-research.txt        # claude-agent-sdk
-.venv/bin/python -m src.ai.eval_router --research         # router accuracy on the local model (free)
-streamlit run src/dashboard/app.py
+.venv/bin/python -m src.ai.eval_router --research
 ```
 
 `claude-agent-sdk` is only in `requirements-research.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it.
@@ -481,6 +478,7 @@ An Opus 5.5 lead costs roughly twice as much per token as a Sonnet lead.
 - [System design diagram (HTML source)](architecture/research-mode-architecture.html)
 - [Suite report: recorded FAANG + NVDA runs](../tests/cassettes/research/REPORT.md)
 - [User guide](user-guide.md)
+- [Developer guide](development.md)
 - [Deployment runbook](deployment.md)
 - [Database setup, including the read-only role](database-setup.md)
 - [Agent context for the whole codebase](../AGENTS.md)

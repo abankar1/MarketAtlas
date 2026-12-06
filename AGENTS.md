@@ -82,9 +82,10 @@ repo root/
 ├── data/
 │   └── gics_sectors.json               # static {symbol: gics_sector} map (532 symbols)
 ├── docs/
+│   ├── development.md                  # developer guide: config, data jobs, Ask AI, CLI, layout
 │   ├── research-mode.md                # research mode data flow, end to end (OKF frontmatter)
 │   ├── architecture/                   # system design diagram: HTML source, 16x9 PNG, render.py
-│   ├── user-guide.md                   # End-user dashboard guide
+│   ├── user-guide.md                   # End-user dashboard guide (readme.md is the user-facing intro)
 │   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
 │   └── database-setup.md               # Table + read-only role SQL
 ├── tests/
@@ -111,9 +112,10 @@ repo root/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
 │   └── secrets.toml                    # git-ignored — real secrets if testing locally
+├── start.sh                            # the one way to start the dashboard locally
 ├── requirements-research.txt           # + claude-agent-sdk, for local research mode only
 ├── AGENTS.md                           # this file
-└── readme.md                           # human-facing setup guide
+└── readme.md                           # user-facing intro + how to start (developer detail: docs/development.md)
 # scripts/ is gitignored — operator-only files (DB setup SQL with passwords,
 # migrations, backup helpers) live there but are not part of the published repo.
 ```
@@ -630,8 +632,9 @@ python -m src.research.suite --list     # FAANG + NVDA scenarios: recorded or mi
 python -m src.research.suite --record   # record missing scenarios live (billed); --force --only NAME to redo one
 python -m src.research.suite --replay   # replay every cassette (free), check it, write tests/cassettes/research/REPORT.md
 
-# Dashboard
-streamlit run src/dashboard/app.py
+# Dashboard (creates .venv, installs packages, starts Ollama when local_model is set)
+./start.sh
+./start.sh --port 8502
 ```
 
 ---
