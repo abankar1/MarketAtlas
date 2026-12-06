@@ -157,6 +157,122 @@ Safety notes:
 
 ---
 
+## Local research mode (optional, your machine only)
+
+Two optional settings change how Ask AI answers when you run the dashboard
+on your own machine. Leave them out of the config (the default) and the app
+behaves exactly as deployed.
+
+**Everyday questions on a local model.** With `local_model` set, the router,
+the generated SQL and the one-line answer run on a model served by
+[Ollama](https://ollama.com), with no Anthropic calls:
+
+```bash
+ollama pull qwen3.8:27b
+```
+
+```bash
+ollama serve
+```
+
+```jsonc
+"local_model": "qwen3.8:27b",
+"local_model_url": "http://localhost:11434"   // the default
+```
+
+If Ollama isn't running, the tab says so. It never switches to Claude on
+its own.
+
+**"Why" questions go to a research team.** With `research_agents` on,
+questions like "Why did NVDA fall last week?" go to a team of Claude agents
+built with the Claude Agent SDK. Install the extra package first:
+
+```bash
+.venv/bin/pip install -r requirements-research.txt
+```
+
+```jsonc
+"research_agents": true,
+"research_model": "claude-sonnet-5-5",   // the lead agent; "claude-opus-5-5" also works
+"research_budget_usd": 1.5               // hard spending cap per question
+```
+
+The research team needs `anthropic_api_key` and `db_url_readonly`.
+`marketaux_token` adds a company-headlines tool.
+
+How a research question runs:
+
+1. A lead agent gets the numbers first, through read-only data tools: the
+   stock's daily moves, how its sector and the market did that day, its
+   volume against its 20-day average, and the stored daily recap.
+2. It sends researchers in parallel, with exact dates:
+   - one company researcher per stock (earnings, guidance, analyst actions,
+     news);
+   - for broad moves, a macro researcher (economic data, the Fed, yields,
+     oil, sector news).
+
+   They search the web and read the pages they find.
+3. A fact-checker re-opens the cited pages and checks dates and numbers
+   against the database. If the check doesn't finish, the answer is
+   labelled "Not fact-checked".
+4. The answer says what happened and why. Each reason has a confidence
+   level and dated sources. It also says whether the move was market-wide,
+   sector-wide or specific to the stock. It never makes buy/sell calls or
+   gives price targets.
+
+A question goes to the team when:
+- it asks why something moved;
+- the router decides it needs research; or
+- the **Deep research** toggle is on.
+
+Everything else stays on the everyday path.
+
+Limits on each research question:
+- at most 4 researchers, with at most 4 at a time, plus the fact-checker,
+  whose run is always kept for it (a hook refuses anything past that);
+- researchers can't start agents of their own;
+- every agent has a turn limit;
+- spending stops at `research_budget_usd`.
+
+A typical question uses 3 to 6 agents, counting the lead, and takes 1 to 3
+minutes. Each run writes a row to `nl_queries` with `path = 'research'`. The
+row holds the run's cost, its agent count, and a JSON trail of the searches
+and pages behind the answer.
+
+Checks:
+
+```bash
+.venv/bin/python -m src.ai.eval_router --research
+```
+
+That command measures router accuracy and speed on the local model, at no
+cost.
+
+```bash
+.venv/bin/python -m src.research.smoke "Why did NVDA fall last week?"
+```
+
+That command runs one research question and prints its trail, agent count
+and cost. It's billed.
+
+**Record once, replay for free.** A set of FAANG + NVDA research questions
+can be recorded live and then replayed without calling Claude, the database
+or Marketaux. Replay shows the same progress, answer, data and trail:
+
+```bash
+.venv/bin/python -m src.research.suite --record   # billed, about $0.10-0.40 per question
+.venv/bin/python -m src.research.suite --replay   # free; writes tests/cassettes/research/REPORT.md
+```
+
+In the dashboard, `"research_record": true` saves every live research run,
+and `"research_replay": true` answers research questions from those
+recordings instead of calling Claude.
+
+How data moves through all of this, with a system design diagram:
+[docs/research-mode.md](docs/research-mode.md).
+
+---
+
 ## Data Workflow (Order Matters)
 
 Run these steps once on a fresh database, then only the daily update is needed afterward.
@@ -328,11 +444,18 @@ Market Atlas/
 │   │   ├── narrate.py                  # 1-line answer + suggested follow-ups for a SQL result
 │   │   ├── recap.py                    # daily market recap (run by src/main.py)
 │   │   ├── suggest_templates.py        # draft new templates from the question log, for review
+│   │   ├── eval_router.py              # router accuracy + latency on a model (local research mode)
 │   │   ├── memory.py                   # ConversationTurn + transcript helpers (multi-turn memory)
 │   │   └── cache.py                    # process-wide LRU+TTL caches; PROMPT_VERSION invalidation
 │   ├── marketdata/
 │   │   ├── client.py                   # Marketstack API client (OHLCV)
-│   │   └── news_client.py              # Marketaux API client (news + sentiment)
+│   │   ├── news_client.py              # Marketaux API client (news + sentiment)
+│   │   └── trading_days.py             # market close times, biggest move, UTC day bounds
+│   ├── research/                       # local research mode (needs requirements-research.txt)
+│   │   ├── tools.py                    # read-only data tools for the agents
+│   │   ├── agents.py                   # lead prompt + company / macro / fact-checker agents
+│   │   ├── orchestrator.py             # Agent SDK options, limits, run loop
+│   │   └── smoke.py                    # run one research question from the command line
 │   ├── services/
 │   │   ├── constituent_sync.py         # Wikipedia index membership sync
 │   │   ├── daily_bar_importer.py       # incremental OHLCV importer
@@ -348,6 +471,7 @@ Market Atlas/
 │   │   ├── news.py                     # News tab (Marketaux headlines)
 │   │   ├── index_overlap.py            # Index Overlap tab (hidden — see _TABS)
 │   │   ├── ask.py                      # Ask AI tab (router → template OR AI-SQL fallback)
+│   │   ├── ask_research.py             # research answers: progress, sources, trail
 │   │   └── ask_charts.py               # chart for an Ask AI answer
 │   ├── backfill/
 │   │   └── backfill_10y.py
@@ -362,6 +486,7 @@ Market Atlas/
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   └── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
+├── requirements-research.txt           # extra package for local research mode
 ├── AGENTS.md                           # AI-agent-facing architecture doc
 └── readme.md
 # (scripts/ is gitignored — operator-only files)
