@@ -873,7 +873,8 @@ An answer whose fact-check didn't finish carries "_Not fact-checked._".
 **Recorded runs** (`src/research/cassettes.py`, `src/research/suite.py`):
 - `ResearchConfig.record_dir` saves each live run to `tests/cassettes/research/<slug>.<sha1[:8]>.json`, named from the normalised question. A cassette holds every SDK message with its arrival time, the `ToolRecord`s, the cap counters and a result summary.
 - `ResearchConfig.replay_dir` replays a cassette; `replay_speed` paces it (0 = instant, 1 = as recorded; the dashboard uses 4).
-- Dashboard: `research_record` / `research_replay` in the local config. Replay mode needs no API key or readonly URL, and the caption reads "replay of the <date> run".
+- Dashboard: the **Use recorded runs** toggle (`ask_use_recordings`, next to Deep research) switches the tab's `ResearchConfig` to replay and lists every cassette's question as a button. Replays skip the question limits and `log_research`, and never set `ask_research_session`. `research_replay` starts it on; with no API key it stays on. `research_record` saves live runs. The caption reads "replay of the <date> run".
+- `ask_research._list_sources` turns bare URLs (the Sources block) into a list, one per line.
 - `suite.py` holds six FAANG + NVDA scenarios (one stock over a week, a single-day stock-specific drop, a surge on a broad up day, a two-stock comparison, a three-stock month, a five-stock question that must hit the cap). Each run is checked: finished, cap held, fact-checked, answer format, confidence labels, linked sources, no advice, team size, and per-scenario cap and scope.
 
 Full data-flow write-up and diagram: [docs/research-mode.md](docs/research-mode.md).

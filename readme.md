@@ -264,9 +264,12 @@ or Marketaux. Replay shows the same progress, answer, data and trail:
 .venv/bin/python -m src.research.suite --replay   # free; writes tests/cassettes/research/REPORT.md
 ```
 
-In the dashboard, `"research_record": true` saves every live research run,
-and `"research_replay": true` answers research questions from those
-recordings instead of calling Claude.
+In the dashboard, the **Use recorded runs** toggle on the Ask AI tab
+(next to **Deep research**) lists the recorded questions as buttons. Click
+one to watch the team's run replay at 4x speed: progress, answer, data
+and trail, with no Claude calls, no cost and no question limit.
+`"research_replay": true` starts with the toggle on, and
+`"research_record": true` saves every live research run.
 
 How data moves through all of this, with a system design diagram:
 [docs/research-mode.md](docs/research-mode.md).

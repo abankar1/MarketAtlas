@@ -133,3 +133,12 @@ def test_looks_like_why(q):
 ])
 def test_not_why(q):
     assert not looks_like_why(q)
+
+
+def test_answer_sources_render_one_per_line():
+    from src.dashboard.ask_research import _list_sources
+    a = "**Why**: x [A](https://a.com)\n\n**Sources** https://a.com/1\nhttps://b.com/2 https://c.com/3"
+    assert _list_sources(a).endswith("**Sources**\n\n- https://a.com/1\n- https://b.com/2\n- https://c.com/3")
+    # Linked sources and URLs inside prose are left alone.
+    assert "[A](https://a.com), [B](https://b.com)" in _list_sources("**Sources**: [A](https://a.com), [B](https://b.com)")
+    assert _list_sources("See https://x.com for more") == "See https://x.com for more"

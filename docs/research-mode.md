@@ -6,7 +6,7 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-05T00:00:00Z"
+timestamp: "2026-12-06T03:40:21Z"
 ---
 
 # Ask AI research mode: how data flows through the system
@@ -299,7 +299,15 @@ A question with no cassette fails with a message that says how to record it. Rep
 .venv/bin/python -m src.research.suite --replay --question "Why did AAPL rise on Oct 31?" --events --speed 4
 ```
 
-**In the dashboard**, set these in your local `configuration.json`:
+**In the dashboard**, turn on **Use recorded runs** (next to **Deep research** on the Ask AI tab).
+
+- The recorded questions appear as buttons.
+- Clicking one replays the team's run at 4× speed: live progress, the answer, "Numbers and headlines the team used", and the research trail.
+- A typed research question replays its recording if there is one, and says so if there isn't.
+- Replays skip the question limits and the `nl_queries` log, and are never resumed as a live session.
+- Without an API key, the toggle stays on.
+
+Two settings in your local `configuration.json` go with it:
 
 - `"research_record": true` saves every live research run;
 - `"research_replay": true` answers research questions from the recordings at 4× speed, with no Claude calls. Replay mode doesn't need an API key.

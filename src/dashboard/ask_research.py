@@ -165,6 +165,31 @@ def summary_line(r) -> str:
     return " · ".join(parts)
 
 
+_URL = re.compile(r"https?://\S+")
+_SOURCES = re.compile(r"^\s*(\*\*Sources\*\*:?)\s*(.*)$")
+
+
+def _list_sources(answer: str) -> str:
+    """Bare URLs become one list item each. Markdown otherwise runs the lines
+    of the Sources block (or several URLs on one line) into one paragraph."""
+    out: list[str] = []
+    for line in answer.splitlines():
+        head = _SOURCES.match(line)
+        rest = head.group(2) if head else line
+        bare = rest.strip().lstrip("-* ").strip()
+        urls = _URL.findall(bare)
+        only_urls = bool(urls) and not _URL.sub("", bare).strip()
+        if head:
+            out += [head.group(1), ""]
+            if not only_urls and rest.strip():
+                out.append(rest)
+        if only_urls:
+            out += [f"- {u}" for u in urls]
+        elif not head:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _md(text: str) -> str:
     """Streamlit markdown reads $...$ as math; prices need a literal $."""
     return text.replace("$", "\\$")
@@ -291,7 +316,7 @@ def render_research_entry(
         elif r.status == "max_turns":
             st.warning("Stopped at the turn limit. This is what the team had so far.")
         if r.answer:
-            st.markdown(_md(r.answer))
+            st.markdown(_md(_list_sources(r.answer)))
         elif r.status == "error":
             st.error(f"The research run failed. {r.error or ''}".strip())
         _render_data(r, idx)

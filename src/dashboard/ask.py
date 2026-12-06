@@ -753,6 +753,30 @@ def render_ask_tab(
     if "ask_research_session" not in st.session_state:
         # Research follow-ups continue the same agent conversation.
         st.session_state.ask_research_session = None
+
+    # ---- Recorded research runs (local research mode) ----
+    # "Use recorded runs" answers research questions from cassettes
+    # (tests/cassettes/research): the same progress, answer, data and trail,
+    # replayed with no Claude, database or Marketaux calls. It starts on when
+    # research_replay is set, and stays on when there is no API key to go live.
+    recordings: list[dict] = []
+    replaying = False
+    if research is not None:
+        import dataclasses
+
+        from src.research import cassettes
+
+        recordings = [r for r in cassettes.shelf() if r.get("question")]
+        can_go_live = bool(research.api_key and research.db_url_readonly)
+        if "ask_use_recordings" not in st.session_state or not can_go_live:
+            st.session_state.ask_use_recordings = bool(research.replay_dir) or not can_go_live
+        replaying = bool(st.session_state.ask_use_recordings)
+        research = dataclasses.replace(
+            research,
+            replay_dir=(research.replay_dir or str(cassettes.DEFAULT_DIR)) if replaying else None,
+            replay_speed=(research.replay_speed or 4.0) if replaying else research.replay_speed,
+            record_dir=None if replaying else research.record_dir,
+        )
     if "_ask_scroll_pending" not in st.session_state:
         # One-shot flag — set right before st.rerun() when a new query has
         # been appended, consumed on the next render to emit a scrollIntoView
@@ -771,7 +795,14 @@ def render_ask_tab(
     )
     if local_issue:
         st.warning(local_issue)
-    if research is not None:
+    if research is not None and replaying:
+        st.caption(
+            f"🔎 Research mode, **recorded runs**: questions about **why** something "
+            f"moved replay one of {len(recordings)} recorded research-team runs "
+            "(no Claude calls, no cost). Pick one below, or turn off "
+            "**Use recorded runs** to ask the team live."
+        )
+    elif research is not None:
         st.caption(
             f"🔎 Research mode: everyday questions run on {ai_client.label}. "
             "Questions about **why** something moved go to a team of Claude "
@@ -928,6 +959,21 @@ def render_ask_tab(
                 st.session_state["_ask_pending_example"] = ex
                 st.rerun()
 
+    # Recorded research questions: one click replays the team's run.
+    if replaying and recordings:
+        with st.container():
+            st.markdown("**Recorded research questions:**")
+            rec_cols = st.columns(2)
+            for i, rec in enumerate(sorted(recordings, key=lambda r: r["question"])):
+                with rec_cols[i % 2]:
+                    st.button(
+                        rec["question"], key=f"ask_rec_{i}", width="stretch",
+                        icon=":material/travel_explore:",
+                        help=f"Recorded {str(rec.get('recorded') or '')[:10]} · "
+                             f"cost then ${rec.get('cost_usd') or 0:.2f} · replay is free",
+                        on_click=_ask_research, args=(rec["question"],),
+                    )
+
     # ---- Input — st.chat_input gives us Enter-to-submit natively ----
     # Trade-off: chat_input is single-line (no Shift+Enter newline support).
     # Custom JS to map Enter onto a text_area + button is unreliable because
@@ -963,6 +1009,16 @@ def render_ask_tab(
                 help=(
                     "Send every question to the research team, not just the "
                     "ones asking why something moved."
+                ),
+            )
+            st.toggle(
+                "Use recorded runs",
+                key="ask_use_recordings",
+                disabled=not (research.api_key and research.db_url_readonly),
+                help=(
+                    "Answer research questions from recorded runs of the agent "
+                    "team instead of running it live: free, and the same as "
+                    "when it was recorded. Questions with no recording say so."
                 ),
             )
         if st.button("Clear history", width="stretch"):
@@ -1115,19 +1171,22 @@ def render_ask_tab(
             elif ai_client.local or research is not None:
                 outcome["model_label"] = ai_client.label
         if deep:
-            limit_msg = None if count_everyday else _check_limits()
+            # A replay is free and calls nothing, so it skips the limits and
+            # the question log, and never becomes a session to resume live.
+            limit_msg = None if (count_everyday or replaying) else _check_limits()
             if limit_msg is not None:
                 outcome = {"ok": False, "kind": "limit", "msg": limit_msg}
             else:
                 result = run_with_progress(
                     trimmed, research, progress,
-                    resume=st.session_state.ask_research_session,
+                    resume=None if replaying else st.session_state.ask_research_session,
                 )
-                log_research(
-                    db_url, trimmed, result, st.session_state.get("_session_id"),
-                )
-                if result.session_id:
-                    st.session_state.ask_research_session = result.session_id
+                if not replaying:
+                    log_research(
+                        db_url, trimmed, result, st.session_state.get("_session_id"),
+                    )
+                    if result.session_id:
+                        st.session_state.ask_research_session = result.session_id
                 outcome = outcome_for(result)
         thinking.empty()
         st.session_state.ask_history.append(
