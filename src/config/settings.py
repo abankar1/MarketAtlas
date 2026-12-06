@@ -26,9 +26,28 @@ Optional fields:
                         by the Ask tab to execute AI-generated SQL
     marketaux_token     Marketaux API key for the per-symbol news feed
 
+Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
+    local_model         Ollama model for the everyday Ask AI steps, e.g.
+                        "qwen3.8:27b". When set, routing, SQL writing and
+                        the one-line answers run locally, with no Claude calls.
+    local_model_url     Ollama server (default "http://localhost:11434")
+    research_agents     true turns on research mode: "why" questions go to
+                        a team of Claude agents with web search (needs
+                        requirements-research.txt installed)
+    research_model      Claude model for the lead research agent
+                        (default "claude-sonnet-5-5")
+    research_budget_usd Spend cap per research question (default 1.5)
+    research_record     true saves every live research run as a cassette in
+                        tests/cassettes/research, so it can be replayed
+    research_replay     true answers research questions from those cassettes
+                        instead of calling Claude (free; a question with no
+                        recording says so)
+
 Environment variable names (uppercase of each field):
     DB_URL, MARKETDATA_TOKEN, DAYS, API_SLEEP_SECONDS,
-    ANTHROPIC_API_KEY, ANTHROPIC_MODEL, DB_URL_READONLY, MARKETAUX_TOKEN
+    ANTHROPIC_API_KEY, ANTHROPIC_MODEL, DB_URL_READONLY, MARKETAUX_TOKEN,
+    LOCAL_MODEL, LOCAL_MODEL_URL, RESEARCH_AGENTS, RESEARCH_MODEL,
+    RESEARCH_BUDGET_USD, RESEARCH_RECORD, RESEARCH_REPLAY
 
 Usage:
     from src.config.settings import load_settings
@@ -55,7 +74,18 @@ _FIELDS: tuple[str, ...] = (
     "anthropic_model",
     "db_url_readonly",
     "marketaux_token",
+    "local_model",
+    "local_model_url",
+    "research_agents",
+    "research_model",
+    "research_budget_usd",
+    "research_record",
+    "research_replay",
 )
+
+DEFAULT_LOCAL_MODEL_URL = "http://localhost:11434"
+DEFAULT_RESEARCH_MODEL = "claude-sonnet-5-5"
+DEFAULT_RESEARCH_BUDGET_USD = 1.5
 
 
 @dataclass(frozen=True)
@@ -68,6 +98,20 @@ class Settings:
     anthropic_model: str = "claude-haiku-4-5"  # Claude model id used by the Ask tab (Haiku — fastest/cheapest tier)
     db_url_readonly: str = ""             # Readonly role for AI-generated SQL
     marketaux_token: str = ""             # News tab headlines
+    local_model: str = ""                 # Ollama model for everyday Ask AI steps
+    local_model_url: str = DEFAULT_LOCAL_MODEL_URL
+    research_agents: bool = False         # "why" questions → Claude research team
+    research_model: str = DEFAULT_RESEARCH_MODEL   # lead research agent
+    research_budget_usd: float = DEFAULT_RESEARCH_BUDGET_USD
+    research_record: bool = False         # save live research runs as cassettes
+    research_replay: bool = False         # answer research from cassettes, no Claude
+
+
+def _as_bool(value) -> bool:
+    """JSON/TOML give a bool; env vars give a string like "true" or "1"."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
 
 
 def _load_from_streamlit_secrets() -> dict | None:
@@ -155,6 +199,15 @@ def load_settings() -> Settings:
             anthropic_model=cfg.get("anthropic_model", "") or "claude-haiku-4-5",
             db_url_readonly=cfg.get("db_url_readonly", "") or "",
             marketaux_token=cfg.get("marketaux_token", "") or "",
+            local_model=cfg.get("local_model", "") or "",
+            local_model_url=cfg.get("local_model_url", "") or DEFAULT_LOCAL_MODEL_URL,
+            research_agents=_as_bool(cfg.get("research_agents", False)),
+            research_model=cfg.get("research_model", "") or DEFAULT_RESEARCH_MODEL,
+            research_budget_usd=float(
+                cfg.get("research_budget_usd", "") or DEFAULT_RESEARCH_BUDGET_USD
+            ),
+            research_record=_as_bool(cfg.get("research_record", False)),
+            research_replay=_as_bool(cfg.get("research_replay", False)),
         )
     except KeyError as e:
         raise RuntimeError(f"Missing required config key: {e}") from e

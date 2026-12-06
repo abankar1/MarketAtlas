@@ -46,6 +46,30 @@ class RoutingMiss:
     cache_creation_tokens: int
 
 
+@dataclass
+class RoutingResearch:
+    """Research mode only: the question asks why something moved."""
+    raw_response: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+
+
+# Research mode (local only) adds this to the USER message, so the system
+# prompt, and the deployed app's cached prefix, stay byte-identical.
+RESEARCH_HINT = """\
+<research_mode>
+Research mode is on: a research team with web search answers questions about
+WHY prices moved. If the question asks why a stock, a sector or the market
+moved, what caused or drove a move, or what news or events were behind it,
+output {"template": null, "research": true}. Questions about the data itself
+(returns, rankings, volume, highs and lows, price history) follow the rules
+above as usual.
+</research_mode>
+"""
+
+
 _JSON_TAG = re.compile(r"<json>(.*?)</json>", re.DOTALL | re.IGNORECASE)
 
 
@@ -243,10 +267,12 @@ def route(
     *,
     last_ticker: str | None = None,
     recent_turns: tuple | list | None = None,
-) -> RoutedTemplate | RoutingMiss:
+    research: bool = False,
+) -> RoutedTemplate | RoutingMiss | RoutingResearch:
     """
-    Single Claude call. Returns RoutedTemplate on a clean match, RoutingMiss
-    if the model decided no template fits.
+    Single model call. Returns RoutedTemplate on a clean match, RoutingMiss
+    if the model decided no template fits, and (research mode only)
+    RoutingResearch when the question asks why something moved.
 
     `last_ticker`, when supplied, lets the router resolve referential
     follow-ups ("what about its volume?") by binding the prior ticker into
@@ -274,7 +300,8 @@ def route(
         if last_ticker else ""
     )
     user_message = (
-        (transcript + "\n" if transcript else "")
+        (RESEARCH_HINT + "\n" if research else "")
+        + (transcript + "\n" if transcript else "")
         + ticker_line
         + question
     )
@@ -291,6 +318,8 @@ def route(
     raw = response.text
     if response.stop_reason == "stop_sequence":
         raw = raw + "</json>"
+    if getattr(client, "local", False):
+        raw = _wrap_bare_json(raw)
 
     return parse_routing_response(
         raw,
@@ -298,7 +327,21 @@ def route(
         output_tokens=response.output_tokens,
         cache_read_tokens=response.cache_read_tokens,
         cache_creation_tokens=response.cache_creation_tokens,
+        allow_research=research,
     )
+
+
+def _wrap_bare_json(raw: str) -> str:
+    """Local models sometimes drop the opening tag and answer
+    '{"template": null}</json>'. Put the tags back around a bare object."""
+    if _JSON_TAG.search(raw):
+        return raw
+    body = raw.strip()
+    if body.lower().endswith("</json>"):
+        body = body[: -len("</json>")].rstrip()
+    if body.startswith("{") and body.endswith("}"):
+        return f"<json>{body}</json>"
+    return raw
 
 
 def parse_routing_response(
@@ -308,13 +351,15 @@ def parse_routing_response(
     output_tokens: int = 0,
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
-) -> RoutedTemplate | RoutingMiss:
+    allow_research: bool = False,
+) -> RoutedTemplate | RoutingMiss | RoutingResearch:
     """
     Pure parser — broken out so tests can drive it without an AIClient.
 
     Pulls the JSON out of <json>...</json>, validates structure, and either
     returns a RoutedTemplate (template name + params) or a RoutingMiss
-    (template was null).
+    (template was null). With allow_research, {"research": true} returns
+    RoutingResearch; otherwise that key is ignored.
     """
     match = _JSON_TAG.search(raw)
     if not match:
@@ -334,6 +379,14 @@ def parse_routing_response(
         )
 
     name = data.get("template")
+    if allow_research and data.get("research") is True:
+        return RoutingResearch(
+            raw_response=raw,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+        )
     if name is None:
         return RoutingMiss(
             raw_response=raw,
@@ -371,6 +424,8 @@ def parse_routing_response(
 __all__ = [
     "RoutedTemplate",
     "RoutingMiss",
+    "RoutingResearch",
+    "RESEARCH_HINT",
     "SYSTEM_PROMPT",
     "route",
     "parse_routing_response",
