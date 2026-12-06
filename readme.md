@@ -223,7 +223,7 @@ A managed deployment stack is documented in [docs/deployment.md](docs/deployment
 
 - **Streamlit Community Cloud** serves the dashboard from the `release` branch
 - **Neon** (managed Postgres, free tier) holds the data
-- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, catching up on the days since the last run) so the cloud DB stays current
+- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, which is 1am PST / 2am PDT, catching up on the days since the last run) so the cloud DB stays current
 
 Five tabs; all but Ask AI start with a filter row (index + time range; the Heatmap adds a sector filter in front):
 
@@ -238,6 +238,8 @@ Five tabs; all but Ask AI start with a filter row (index + time range; the Heatm
 Filter row (top of every tab except Ask AI):
 - Index: All indexes (default) | S&P 500 | NASDAQ-100 | Dow 30
 - Time range: 24 hours | 1 week (default) | 1 month | 3 months | 6 months | 1 year | Custom… (calendar for start and end dates)
+
+The dashboard runs on Pacific time (America/Los_Angeles) whatever the server's timezone: "today", the time-range presets, the "Prices as of" line and the Ask AI daily limit all follow it. Market closes are still 4pm New York time.
 
 Developer mode (`STREAMLIT_CLIENT_TOOLBAR_MODE=developer`) adds a sidebar with cache stats and a clear-cache button.
 
@@ -358,7 +360,7 @@ Market Atlas/
 │   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
 │   └── database-setup.md               # Table + read-only role SQL
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC)
+│   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC = 1am PST / 2am PDT)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   └── secrets.toml.example            # committed template for Streamlit Cloud secrets UI

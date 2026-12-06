@@ -24,9 +24,19 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+# The app's clock: "today", the time-range presets, the data-age note, the
+# Ask AI daily limit and log times all follow Pacific time, whatever the
+# server's own timezone is. Market close times stay in New York time.
+APP_TZ_NAME = "America/Los_Angeles"
+APP_TZ = ZoneInfo(APP_TZ_NAME)
+os.environ["TZ"] = APP_TZ_NAME
+if hasattr(time, "tzset"):
+    time.tzset()
 
 
 # Developer-only UI (cache stats + clear buttons in a sidebar) is gated
@@ -233,7 +243,7 @@ def _preset_dates(
     "24H" starts at `prev_day` (the previous trading day's close) so the
     range spans exactly two closes; callers clamp date_to to the data.
     """
-    today = dt.date.today()
+    today = dt.datetime.now(APP_TZ).date()
     days_back = _DATE_PRESETS[key][0]
     if days_back == "prev":
         return prev_day or today - dt.timedelta(days=1), today
@@ -252,11 +262,11 @@ def _freshness_label(latest: dt.date, today: dt.date | None = None) -> str:
     """
     Data-age note for the header, e.g. "Prices as of Fri, Nov 6 close · 3 days ago".
 
-    `today` defaults to the current date in US/Eastern (the market's
-    timezone), so the age doesn't jump a day early on a UTC server.
+    `today` defaults to the current date in the app's timezone (Pacific),
+    so the age doesn't jump a day early on a UTC server.
     """
     if today is None:
-        today = dt.datetime.now(ZoneInfo("America/New_York")).date()
+        today = dt.datetime.now(APP_TZ).date()
     age = (today - latest).days
     if age <= 0:
         rel = "today"

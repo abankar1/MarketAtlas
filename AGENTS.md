@@ -335,7 +335,7 @@ The dashboard is split into one entry-point module and several supporting module
 
 | Module | Responsibility |
 |--------|---------------|
-| `app.py` | Page config, small global stylesheet, header, native `st.tabs` (only the open tab runs), filter row at the top of each tab (Heatmap sectors, index, time range, Custom dialog), lifecycle logging (`session_load` / `tab_change` → `usage_events`). Developer mode adds a cache sidebar. |
+| `app.py` | Page config, small global stylesheet, header, native `st.tabs` (only the open tab runs), filter row at the top of each tab (Heatmap sectors, index, time range, Custom dialog), lifecycle logging (`session_load` / `tab_change` → `usage_events`). Sets the process clock to `APP_TZ` (America/Los_Angeles), so "today", the range presets, the data-age note, the Ask AI daily limit and log times are Pacific; market close times stay in New York time. Developer mode adds a cache sidebar. |
 | `data.py` | `connect`, `build_universe_sql`, `fetch_treemap_data`, `fetch_available_date_bounds`, `fetch_index_overlap`, `get_treemap_data_cached`, `get_ohlcv_cached`, LRU cache helpers |
 | `charts.py` | `build_fig` (treemap), `build_detail_fig` (multi-panel candlestick), `build_compare_fig` (multi-symbol rebased) |
 | `indicators.py` | Pure-pandas indicator computations — no Streamlit or DB dependencies |

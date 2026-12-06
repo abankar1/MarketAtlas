@@ -68,7 +68,7 @@ variables → Actions**, add:
 `DB_URL_READONLY` is not needed here — only the dashboard uses it.
 
 `.github/workflows/daily-update.yml` runs from `main` on Tuesday, Thursday and
-Saturday at 09:00 UTC, fetching every day since the last run. Marketstack bills
+Saturday at 09:00 UTC (1am PST / 2am PDT), fetching every day since the last run. Marketstack bills
 one request per symbol, even when 100 symbols share one call, so a run costs
 about 550 requests (~7,150 a month). That needs the **Basic** plan (10,000 a
 month); a daily schedule (~12,000) would go over it. Manual runs cost the same,
