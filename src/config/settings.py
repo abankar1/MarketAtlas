@@ -86,6 +86,17 @@ _FIELDS: tuple[str, ...] = (
 DEFAULT_LOCAL_MODEL_URL = "http://localhost:11434"
 DEFAULT_RESEARCH_MODEL = "claude-sonnet-5-5"
 DEFAULT_RESEARCH_BUDGET_USD = 1.5
+DEFAULT_LOCAL_MODEL = "qwen3.8:27b"
+
+# Launch modes, picked by start.sh and passed in MARKET_ATLAS_MODE. Each one
+# overrides only the local-only keys below; everything else comes from the
+# config as usual. Unset (the deployed app, GitHub Actions) changes nothing.
+LAUNCH_MODES: dict[str, str] = {
+    "recorded": "Recorded research runs: \"why\" questions replay saved answers (free)",
+    "live": "Live research team: \"why\" questions run the agents (billed)",
+    "local": "Local model only: everyday questions on Ollama, no research team",
+    "standard": "Standard: as deployed, everyday questions on Claude, no research team",
+}
 
 
 @dataclass(frozen=True)
@@ -182,12 +193,52 @@ def _load_from_file() -> dict:
         raise RuntimeError(f"Invalid JSON in {CONFIG_FILE}: {e}") from e
 
 
+def apply_launch_mode(cfg: dict, mode: str | None) -> dict:
+    """
+    Return `cfg` with the local-only keys set for a start.sh launch mode.
+
+        recorded  research team on, answered from the recorded runs
+        live      research team on, live runs (billed)
+        local     everyday questions on the local model, no research team
+        standard  as deployed: no local model, no research team
+
+    The local model stays as configured in recorded and live mode; local mode
+    falls back to DEFAULT_LOCAL_MODEL when none is configured. An empty mode
+    returns `cfg` unchanged.
+    """
+    mode = (mode or "").strip().lower()
+    if not mode:
+        return cfg
+    if mode not in LAUNCH_MODES:
+        raise RuntimeError(
+            f"Unknown MARKET_ATLAS_MODE {mode!r}; use one of: {', '.join(LAUNCH_MODES)}"
+        )
+    cfg = dict(cfg)
+    if mode == "recorded":
+        cfg.update(research_agents=True, research_replay=True, research_record=False)
+    elif mode == "live":
+        cfg.update(research_agents=True, research_replay=False)
+    elif mode == "local":
+        cfg.update(
+            local_model=cfg.get("local_model") or DEFAULT_LOCAL_MODEL,
+            research_agents=False, research_replay=False, research_record=False,
+        )
+    else:  # standard
+        cfg.update(
+            local_model="", research_agents=False,
+            research_replay=False, research_record=False,
+        )
+    return cfg
+
+
 def load_settings() -> Settings:
     """
     Load Settings from the first available source: Streamlit secrets, then
-    environment variables, then the local JSON file.
+    environment variables, then the local JSON file. A launch mode in
+    MARKET_ATLAS_MODE (set by start.sh) then overrides the local-only keys.
     """
     cfg = _load_from_streamlit_secrets() or _load_from_env() or _load_from_file()
+    cfg = apply_launch_mode(cfg, os.environ.get("MARKET_ATLAS_MODE"))
 
     try:
         return Settings(

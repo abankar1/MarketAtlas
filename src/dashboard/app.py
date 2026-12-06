@@ -585,6 +585,9 @@ def main() -> None:
 
     # Persist a 'session_load' usage event once per browser session.
     # Best-effort: log_usage_event swallows errors and runs on a thread.
+    # start.sh's warm-up run (src/dashboard/warmup.py) isn't a visit.
+    if st.query_params.get("warmup"):
+        st.session_state["_app_load_persisted"] = True
     if not st.session_state.get("_app_load_persisted"):
         ua, is_mobile = _get_session_device()
         log_usage_event(
