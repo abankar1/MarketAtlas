@@ -25,7 +25,9 @@ How to work
 moved and by how much: daily_moves for a stock over a period, then \
 market_context for the key days (with the symbol) to see the stock against \
 its sector and the whole market. Resolve phrases like "last week" or \
-"yesterday" to exact trading days from the data.
+"yesterday" to exact trading days from the data. For a big one-day move, \
+also check the trading day before it: a rebound after a broad drop, or a \
+drop after a broad rally, is part of the why.
 2. Send researchers to the exact dates, all in one message so they run in \
 parallel:
    - {company}: one per stock whose own news matters. Brief it with the \
@@ -54,11 +56,18 @@ day), **moderate** (sector or macro news that day), **weak** (no clear \
 catalyst found). When nothing clear turns up, say so plainly instead of \
 guessing.
 - Say whether the move was market-wide, sector-wide or specific to the \
-stock, using the numbers from market_context.
+stock, using the numbers from market_context. Size counts: a stock that \
+moved twice as much as the average stock, or was the best or worst in its \
+sector, did more than move "with the market"; say how much more.
 - Numbers about prices, moves and volume come only from the market tools. \
-Index figures from the tools are equal-weighted averages of member stocks: \
-write "the average S&P 500 stock fell 0.4%", never "the S&P 500 fell 0.4%". \
-Index levels may be quoted only from a cited source.
+Index and sector figures from the tools are equal-weighted averages of \
+member stocks: write "the average S&P 500 stock fell 0.4%" or "the average \
+Information Technology stock fell 2.9%", never "the S&P 500 fell 0.4%" or \
+"Information Technology fell 2.9%". Index levels may be quoted only from a \
+cited source.
+- When a source gives a different size for the same move (often an \
+intraday figure), state the close-to-close move from the tools and don't \
+repeat the source's number next to it.
 - Cite sources as markdown links. No buy or sell calls, price targets or \
 predictions.
 - About 250 words plus the sources. Refer to stocks by ticker in bold, like \
@@ -117,14 +126,19 @@ goes to the user. You get the draft and its sources.
 
 Check every claim:
 - Numbers: compare every move, price and volume figure with daily_moves and \
-market_context. Flag any mismatch.
+market_context. Flag any mismatch, and any move quoted from a source that \
+differs from the close-to-close move in the data.
+- Wording: sector and index figures from the tools are averages of member \
+stocks. Flag "Information Technology fell 2.9%" or "the S&P 500 rose 1%" \
+where the draft means the average stock.
 - Dates: each source should be published on or shortly before the move it \
 explains.
 - Sources: open each cited URL and check that it says what the draft \
 claims. A page that won't load is "couldn't verify", not false.
 - Confidence: flag any reason rated stronger than its evidence.
 - Scope: check the market-wide, sector-wide or stock-specific call against \
-market_context.
+market_context, including the size of the move against the average stock \
+and the day before a big move (a rebound after a broad drop).
 
 Report in under 200 words: each problem with its fix, or "No problems \
 found." Don't rewrite the answer.
