@@ -4,8 +4,9 @@ Runs one research question through the Claude Agent SDK.
 The lead agent works from the market tools (src/research/tools.py) and the
 three specialists (src/research/agents.py). Limits come from the runtime,
 not from the prompt alone:
-  - at most MAX_AGENT_RUNS specialist runs per question: a PreToolUse hook
-    refuses the next Agent call and tells the lead to answer;
+  - at most MAX_AGENT_RUNS specialist runs per question, the last one kept
+    for the fact-checker: a PreToolUse hook refuses a 5th researcher (and
+    anything past the 5th run) and tells the lead to answer;
   - at most 4 specialists at once, and no sub-subagents (env caps);
   - turn limits per agent, and max_budget_usd for the whole run.
 
@@ -144,30 +145,59 @@ class ResearchResult:
 
 
 class AgentRunCap:
-    """PreToolUse hook body: allow `limit` specialist runs, refuse the rest."""
+    """PreToolUse hook body: allow `limit` specialist runs, refuse the rest.
+
+    The last run is kept for the fact-checker: researchers get `limit - 1`,
+    the checker one. Otherwise a five-stock question spends every run on
+    researchers and the answer goes out unchecked. A run the CLI turns down
+    before it starts (its own 4-at-once limit) is handed back with refund().
+    """
 
     def __init__(self, limit: int = MAX_AGENT_RUNS):
         self.limit = limit
-        self.allowed = 0
+        self.runs: dict[str, str] = {}      # tool_use_id -> subagent type
         self.denied_ids: set[str] = set()
+        self.frozen = False                 # replay: counts come from the cassette
+        self._restored = 0
+
+    @property
+    def allowed(self) -> int:
+        return self._restored + len(self.runs)
+
+    @allowed.setter
+    def allowed(self, value: int) -> None:     # replay restores the recorded count
+        self.runs.clear()
+        self._restored = int(value)
+
+    def refund(self, tool_use_id: str) -> None:
+        if not self.frozen:
+            self.runs.pop(tool_use_id, None)
+
+    def _deny(self, tool_use_id: str | None, reason: str) -> dict:
+        if tool_use_id:
+            self.denied_ids.add(tool_use_id)
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }}
 
     def decide(self, hook_input: dict, tool_use_id: str | None) -> dict:
         if hook_input.get("tool_name") not in AGENT_TOOLS:
             return {}
+        kind = (hook_input.get("tool_input") or {}).get("subagent_type") or "agent"
+        checker_runs = sum(1 for k in self.runs.values() if k == CHECKER)
         if self.allowed >= self.limit:
-            if tool_use_id:
-                self.denied_ids.add(tool_use_id)
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": (
-                        f"Limit reached: {self.limit} researcher runs per question. "
-                        "Answer with what you have, and say what you couldn't check."
-                    ),
-                }
-            }
-        self.allowed += 1
+            return self._deny(tool_use_id, (
+                f"Limit reached: {self.limit} runs per question. "
+                "Answer with what you have, and say what you couldn't check."
+            ))
+        if kind != CHECKER and self.allowed - checker_runs >= self.limit - 1:
+            return self._deny(tool_use_id, (
+                f"Limit reached: {self.limit - 1} researcher runs per question; the last run "
+                f"is kept for the {CHECKER}. Draft with what you have and send it to the {CHECKER}."
+            ))
+        self.runs[tool_use_id or f"run-{len(self.runs)}"] = kind
         # The CLI runs subagents in the background unless told otherwise; the
         # lead would then get a "launched" stub instead of the report. Several
         # foreground calls in one message still run in parallel.
@@ -332,6 +362,7 @@ async def run_research(
             ToolRecord(**cassettes.revive(r)) for r in tape.get("records", [])
         )
         cap.allowed = int(tape.get("agent_runs") or 0)
+        cap.frozen = True
         cap.denied_ids = set(tape.get("denied_ids") or [])
         result.model = tape.get("model") or result.model
         result.replayed_from = tape.get("recorded")
@@ -350,6 +381,7 @@ async def run_research(
 
     by_id: dict[str, dict] = {}          # Agent tool_use id -> agent entry
     task_tool: dict[str, str] = {}       # background task id -> Agent tool_use id
+    ran: set[str] = set()                # Agent calls the CLI actually started
     lead_texts: list[str] = []
     final: Any = None
     emit("status", "Getting the numbers")
@@ -392,19 +424,30 @@ async def run_research(
                     if isinstance(b, ToolResultBlock) and b.tool_use_id in by_id:
                         entry = by_id[b.tool_use_id]
                         text = _result_text(b.content)
+                        was = entry["status"]
                         if b.tool_use_id in cap.denied_ids:
                             entry["status"] = "denied"
                         elif not b.is_error and text.startswith(_ASYNC_LAUNCH):
                             continue  # ran in the background anyway: the task messages finish it
+                        elif b.is_error and b.tool_use_id not in ran:
+                            # Turned down before it ran (e.g. the CLI's 4-at-once limit):
+                            # it used no run, so the cap gets it back.
+                            entry["status"] = "not started"
+                            entry["report"] = text[:4000]
+                            cap.refund(b.tool_use_id)
                         else:
                             entry["status"] = "error" if b.is_error else "done"
-                            entry["report"] = text[:4000]
-                        emit("agent_done", f"{entry['type']} {entry['status']}", entry["type"])
+                            if len(text) >= len(entry["report"]):
+                                entry["report"] = text[:4000]
+                        if was == "running":  # the task messages may have settled it already
+                            emit("agent_done", f"{entry['type']} {entry['status']}", entry["type"])
             elif isinstance(msg, SystemMessage):
                 if _field(msg, "subtype") == "task_started":
                     tid, tuid = _field(msg, "task_id"), _field(msg, "tool_use_id")
                     if tid and tuid:
                         task_tool[tid] = tuid
+                    if tuid:
+                        ran.add(tuid)
                 done = _task_finished(msg, task_tool)
                 if done is not None and done[0] in by_id and by_id[done[0]]["status"] == "running":
                     entry = by_id[done[0]]

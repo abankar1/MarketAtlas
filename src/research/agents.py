@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 
 SUBAGENT_MODEL = "claude-sonnet-5-5"
-MAX_AGENT_RUNS = 5          # researcher + fact-checker runs per question
+MAX_AGENT_RUNS = 5          # runs per question: up to 4 researchers + the fact-checker
 COMPANY, MACRO, CHECKER = "company-researcher", "macro-researcher", "fact-checker"
 
 
@@ -36,8 +36,10 @@ already know.
 too) or the question is about a sector or the market. Brief it with the \
 dates and which sectors or indexes moved and how much.
    Don't send anyone to confirm what the numbers already settle. At most \
-{max_runs} researcher runs per question, the fact-checker included. Don't \
-search the web yourself.
+{max_researchers} researchers per question and at most 4 at once; the \
+fact-checker's run is kept for it on top of those. With more stocks than \
+that, brief one researcher on two related stocks or cover the smallest \
+movers from the numbers alone. Don't search the web yourself.
 3. Draft the answer from the numbers and the researchers' sourced findings.
 4. Send the draft, with every source URL, to the {checker} once. Fix what \
 it flags. If it didn't run or was cut off, start the answer with \
@@ -133,7 +135,7 @@ def lead_prompt(today: dt.date, latest: dt.date | None) -> str:
     latest_txt = f"{latest:%a} {latest.isoformat()}" if latest else "unknown"
     return LEAD_PROMPT.format(
         today=f"{today:%a} {today.isoformat()}", latest=latest_txt,
-        company=COMPANY, macro=MACRO, checker=CHECKER, max_runs=MAX_AGENT_RUNS,
+        company=COMPANY, macro=MACRO, checker=CHECKER, max_researchers=MAX_AGENT_RUNS - 1,
     )
 
 

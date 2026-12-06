@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-pytest.importorskip("claude_agent_sdk")
+sdk = pytest.importorskip("claude_agent_sdk")
 
 from src.research import orchestrator as O  # noqa: E402
 from src.research.agents import CHECKER, COMPANY, MACRO, MAX_AGENT_RUNS, lead_prompt  # noqa: E402
@@ -23,31 +23,96 @@ def options(monkeypatch, tmp_path):
     return opts, cap, tmp_path
 
 
-def _pre_tool(name, tool_use_id):
+def _pre_tool(name, tool_use_id, kind=COMPANY):
     return {"hook_event_name": "PreToolUse", "tool_name": name,
-            "tool_input": {"subagent_type": COMPANY, "prompt": "p"},
+            "tool_input": {"subagent_type": kind, "prompt": "p"},
             "tool_use_id": tool_use_id, "session_id": "s"}
 
 
-def _allowed_in_foreground(out):
+def _allowed_in_foreground(out, kind=COMPANY):
     spec = out["hookSpecificOutput"]
     return (spec["permissionDecision"] == "allow"
-            and spec["updatedInput"] == {"subagent_type": COMPANY, "prompt": "p",
+            and spec["updatedInput"] == {"subagent_type": kind, "prompt": "p",
                                          "run_in_background": False})
 
 
-def test_cap_allows_five_then_denies():
+def _decision(out):
+    return out["hookSpecificOutput"]["permissionDecision"]
+
+
+def test_cap_keeps_the_last_run_for_the_fact_checker():
     cap = O.AgentRunCap()
-    for i in range(MAX_AGENT_RUNS):
+    for i in range(MAX_AGENT_RUNS - 1):
         assert _allowed_in_foreground(cap.decide(_pre_tool("Agent", f"t{i}"), f"t{i}"))
-    denied = cap.decide(_pre_tool("Agent", "t5"), "t5")
-    out = denied["hookSpecificOutput"]
-    assert out["permissionDecision"] == "deny"
-    assert "Answer with what you have" in out["permissionDecisionReason"]
-    assert cap.allowed == MAX_AGENT_RUNS and cap.denied_ids == {"t5"}
+    # A 5th researcher is refused: that run belongs to the checker.
+    out = cap.decide(_pre_tool("Agent", "r5"), "r5")["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and CHECKER in out["permissionDecisionReason"]
+    assert _allowed_in_foreground(cap.decide(_pre_tool("Agent", "c", CHECKER), "c"), CHECKER)
+    # Now every run is used: even a second checker is refused.
+    out = cap.decide(_pre_tool("Agent", "c2", CHECKER), "c2")["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "Answer with what you have" in out["permissionDecisionReason"]
+    assert cap.allowed == MAX_AGENT_RUNS and cap.denied_ids == {"r5", "c2"}
     # Other tools are never counted or blocked.
     assert cap.decide(_pre_tool("WebSearch", "w"), "w") == {}
-    assert cap.decide(_pre_tool("Task", "t6"), "t6")["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert _decision(cap.decide(_pre_tool("Task", "t6"), "t6")) == "deny"
+
+
+def test_a_run_that_never_started_is_refunded():
+    cap = O.AgentRunCap()
+    for i in range(4):
+        cap.decide(_pre_tool("Agent", f"t{i}"), f"t{i}")
+    cap.refund("t3")                      # e.g. the CLI's 4-at-once limit turned it down
+    assert cap.allowed == 3
+    assert _decision(cap.decide(_pre_tool("Agent", "t4"), "t4")) == "allow"
+    cap.frozen = True                     # replay: counts come from the cassette
+    cap.refund("t4")
+    assert cap.allowed == 4
+
+
+def test_five_researchers_at_once_still_leave_the_checker_a_run(monkeypatch, tmp_path):
+    """The faang-cap recording: the lead sent 5 researchers at once, the CLI
+    ran 4 and turned one down, and the checker found no run left. Now the
+    5th researcher is refused by the cap, a run the CLI turns down is handed
+    back, and the checker always gets its run."""
+    monkeypatch.setattr(O, "_home", lambda: tmp_path)
+    monkeypatch.setattr(O, "latest_close_date", lambda db: dt.date(2026, 12, 4))
+    ids = [f"r{i}" for i in range(5)]
+
+    async def fake_query(prompt, options):
+        hook = options.hooks["PreToolUse"][0].hooks[0]
+        verdicts = [_decision(await hook(_pre_tool("Agent", i), i, None)) for i in ids]
+        assert verdicts == ["allow"] * 4 + ["deny"]
+        yield sdk.AssistantMessage(content=[sdk.ToolUseBlock(i, "Agent", {"subagent_type": COMPANY})
+                                            for i in ids], model="m")
+        for i in ids[:3]:
+            yield sdk.TaskStartedMessage(subtype="task_started", data={}, task_id=f"k{i}",
+                                         description="d", uuid="u", session_id="s", tool_use_id=i)
+        yield sdk.UserMessage(content=[
+            sdk.ToolResultBlock("r3", "Concurrent subagent limit reached.", is_error=True),
+            sdk.ToolResultBlock("r4", "Limit reached", is_error=True),
+        ])
+        # The CLI settles finished tasks twice (task_updated + task_notification),
+        # and the tool result arrives too: still one "done" line each.
+        for i in ids[:3]:
+            yield sdk.TaskNotificationMessage(subtype="task_notification", data={}, task_id=f"k{i}",
+                                              status="completed", output_file="", summary="report",
+                                              uuid="u", session_id="s", tool_use_id=i)
+        yield sdk.UserMessage(content=[sdk.ToolResultBlock(i, "report") for i in ids[:3]])
+        # r3 gave its run back, so a retry fits and the checker still runs.
+        assert _decision(await hook(_pre_tool("Agent", "r5"), "r5", None)) == "allow"
+        assert _decision(await hook(_pre_tool("Agent", "c", CHECKER), "c", None)) == "allow"
+        yield sdk.AssistantMessage(content=[sdk.ToolUseBlock("r5", "Agent", {"subagent_type": COMPANY}),
+                                            sdk.ToolUseBlock("c", "Agent", {"subagent_type": CHECKER})], model="m")
+        yield sdk.UserMessage(content=[sdk.ToolResultBlock("r5", "report"), sdk.ToolResultBlock("c", "All checked.")])
+        yield sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
+                                num_turns=3, session_id="s", total_cost_usd=0.2, result="answer")
+
+    monkeypatch.setattr(sdk, "query", fake_query)
+    events = []
+    r = O.run_research_sync("q", O.ResearchConfig(api_key="k", db_url_readonly="ro"), on_event=events.append)
+    assert r.fact_checked and r.agent_runs == 5 and r.agent_denied == 1
+    assert [a["status"] for a in r.agents] == ["done"] * 3 + ["not started", "denied", "done", "done"]
+    assert sum(e.kind == "agent_done" for e in events) == len(r.agents)
 
 
 def test_hook_is_wired_into_options(options):
@@ -56,12 +121,14 @@ def test_hook_is_wired_into_options(options):
     assert matcher.matcher == "Agent|Task"
     hook = matcher.hooks[0]
 
-    async def six_calls():
-        return [await hook(_pre_tool("Agent", f"a{i}"), f"a{i}", None) for i in range(6)]
+    async def calls():
+        out = [await hook(_pre_tool("Agent", f"a{i}"), f"a{i}", None) for i in range(5)]
+        return out + [await hook(_pre_tool("Agent", "c", CHECKER), "c", None)]
 
-    results = asyncio.run(six_calls())
-    assert all(_allowed_in_foreground(r) for r in results[:5])
-    assert results[5]["hookSpecificOutput"]["permissionDecision"] == "deny"
+    results = asyncio.run(calls())
+    assert all(_allowed_in_foreground(r) for r in results[:4])
+    assert _decision(results[4]) == "deny"                       # 5th researcher
+    assert _allowed_in_foreground(results[5], CHECKER)           # the checker's run
 
 
 def test_run_is_isolated_and_capped(options):
@@ -104,7 +171,7 @@ def test_specialists(options):
 def test_lead_prompt_has_dates_and_limits():
     p = lead_prompt(dt.date(2026, 12, 5), dt.date(2026, 12, 4))
     assert "Today is Sat 2026-12-05" in p and "latest close in the data is Fri 2026-12-04" in p
-    assert f"At most {MAX_AGENT_RUNS} researcher runs" in p
+    assert f"At most {MAX_AGENT_RUNS - 1} researchers per question and at most 4 at once" in p
     assert "Not fact-checked" in p
 
 
