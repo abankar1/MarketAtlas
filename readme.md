@@ -3,7 +3,7 @@ type: Guide
 title: Market Atlas
 description: What Market Atlas does, what you can do with it, and how to start it on your own computer.
 tags: [market-atlas, stocks, dashboard, getting-started]
-timestamp: 2026-12-06T04:15:00Z
+timestamp: 2026-12-06T04:40:00Z
 audience: users
 ---
 
@@ -65,34 +65,50 @@ address and keys. This file stays on your computer; it's never uploaded.
 ./start.sh
 ```
 
-The dashboard opens at <http://localhost:8501>. Press **Ctrl+C** in the
-terminal to stop it.
+It asks which mode to start in. Press **Enter** for the first one:
+
+1. **Recorded research runs** (default): questions about *why* a stock
+   moved replay answers the research team gave earlier. Free.
+2. **Live research team**: *why* questions go to the research team live.
+   Each question costs a little (there's a spending cap per question).
+3. **Local model only**: everyday questions are answered by a model on
+   your computer. No research team.
+4. **Standard**: works exactly like the hosted app.
+
+Modes 2 and 3 are explained below. Your choice applies to this run only;
+your settings file isn't changed.
+
+When everything is ready, the dashboard opens in your browser at
+<http://localhost:8501>. Press **Ctrl+C** in the terminal to stop it.
 
 The first start takes a few minutes while it installs what it needs. After
-that it starts in seconds.
+that it's ready in a few seconds.
 
-To use another port, run `./start.sh --port 8502`. `./start.sh --help`
-lists every option.
+Other options:
+- `./start.sh --mode standard` skips the question;
+- `./start.sh --port 8502` uses another port;
+- `./start.sh --help` lists everything.
 
 ---
 
-## Optional: a local model and a research team
+## About the research team and the local model
 
-Two extras for Ask AI, both off unless you turn them on in your settings
-file:
+The start modes above switch on two extras for Ask AI:
 
 - **A model on your own computer.** Everyday questions are answered by a
   free model running on your machine through [Ollama](https://ollama.com),
-  so they cost nothing. `./start.sh` starts Ollama for you.
+  so they cost nothing. Install Ollama and download the model once
+  (`ollama pull qwen3.8:27b`); `./start.sh` starts Ollama for you.
 - **A research team for "why" questions.** Questions like *"Why did NVDA
   fall last week?"* go to a small team of AI agents. They look up the price
   moves, search the news and check each other's facts. The answer gives each
   reason with a confidence level and its sources.
 
-Recorded research answers can be replayed for free with the **Use recorded
-runs** switch on the Ask AI tab.
+In recorded mode the Ask AI tab lists the recorded questions as buttons.
+Click one to watch the team's answer play back. The **Use recorded runs**
+switch on the tab moves between recorded and live answers at any time.
 
-How to turn these on: [research mode](docs/research-mode.md).
+How it all works: [research mode](docs/research-mode.md).
 
 ---
 

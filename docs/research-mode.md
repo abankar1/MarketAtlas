@@ -6,7 +6,7 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-06T04:15:00Z"
+timestamp: "2026-12-06T04:40:00Z"
 ---
 
 # Ask AI research mode: how data flows through the system
@@ -385,7 +385,7 @@ These keys go only in a local `src/config/configuration.json`; leave them out of
 | `research_record` | `false` | Save each live research run as a cassette |
 | `research_replay` | `false` | Answer research questions from cassettes; no Claude calls |
 
-Setup: pull the model once with `ollama pull qwen3.8:27b`, set the keys above, then start the dashboard with `./start.sh`. With `local_model` set it starts Ollama if needed (and stops it on exit); with `research_agents` on it installs `requirements-research.txt`. To check the router on the local model (free):
+Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashboard with `./start.sh` and pick a mode: `recorded` (the default) or `live` turn research on, `local` uses only the local model, `standard` is as deployed. The mode overrides `research_agents`, `research_replay` and `local_model` for that run (`MARKET_ATLAS_MODE`, applied in `settings.apply_launch_mode`), so the keys above only need setting for what the modes leave alone, such as `research_model` and `research_budget_usd`. With `local_model` set it starts Ollama if needed (and stops it on exit); with `research_agents` on it installs `requirements-research.txt`. To check the router on the local model (free):
 
 ```bash
 .venv/bin/python -m src.ai.eval_router --research

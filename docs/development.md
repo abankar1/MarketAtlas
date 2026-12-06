@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-06T04:15:00Z
+timestamp: 2026-12-06T04:40:00Z
 audience: developers
 ---
 
@@ -150,6 +150,14 @@ Safety notes:
 Two optional settings change how Ask AI answers when you run the dashboard
 on your own machine. Leave them out of the config (the default) and the app
 behaves exactly as deployed.
+
+`./start.sh` asks for a launch mode and sets these per run, without
+editing the config: `recorded` (default: research team on, answered from
+recordings), `live` (research team on, billed), `local` (local model, no
+research team) or `standard` (as deployed). It passes the mode in
+`MARKET_ATLAS_MODE`, which `load_settings()` applies over the config; see
+`apply_launch_mode()` in [settings.py](../src/config/settings.py). The
+settings below are what the modes switch.
 
 **Everyday questions on a local model.** With `local_model` set, the router,
 the generated SQL and the one-line answer run on a model served by
@@ -319,7 +327,13 @@ then fetches only missing price data for all active symbols.
 ./start.sh
 ```
 
-See [readme.md](../readme.md#start-it-on-your-computer) for its options.
+It asks for a launch mode (see above), sets up what's missing, starts
+Streamlit without a browser, runs the first page once through
+[warmup.py](../src/dashboard/warmup.py) so the database is awake and the
+shared caches are full, then opens the browser. The warm-up run passes
+`?warmup=1`, which the app doesn't log as a visit. Options are listed in
+[readme.md](../readme.md#start-it-on-your-computer) and by
+`./start.sh --help`.
 
 ### Hosted
 
@@ -479,7 +493,7 @@ Market Atlas/
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   └── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
-├── start.sh                            # starts the dashboard (venv, packages, Ollama, Streamlit)
+├── start.sh                            # starts the dashboard: mode menu, venv, packages, Ollama, warm-up, browser
 ├── requirements-research.txt           # extra package for local research mode
 ├── AGENTS.md                           # AI-agent-facing architecture doc
 └── readme.md

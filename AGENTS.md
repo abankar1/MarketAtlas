@@ -74,7 +74,8 @@ repo root/
 │   │   ├── day_news.py                 # "Headlines that day": a day's move + headlines between two closes
 │   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
 │   │   ├── ask_research.py             # research answers: live progress, logging, data + trail expanders
-│   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
+│   │   ├── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
+│   │   └── warmup.py                   # start.sh: one headless run (websocket) before the browser opens
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
 │   ├── sync_constituents.py            # CLI: standalone constituent sync
 │   ├── fix_splits.py                   # CLI: one-off split repair (dry run by default)
@@ -104,6 +105,7 @@ repo root/
 │   ├── test_research_caps.py           # agent-run cap hook, run isolation, result helpers
 │   ├── test_research_mode_ai.py        # router/narrate research hints, cache-key separation, why detector
 │   ├── test_research_cassettes.py      # record → replay matches, missing cassette fails, suite checks
+│   ├── test_launch_modes.py            # start.sh modes: MARKET_ATLAS_MODE overrides
 │   └── cassettes/research/             # recorded research runs (*.json) + REPORT.md
 ├── .github/workflows/
 │   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
@@ -112,7 +114,7 @@ repo root/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
 │   └── secrets.toml                    # git-ignored — real secrets if testing locally
-├── start.sh                            # the one way to start the dashboard locally
+├── start.sh                            # the one way to start the dashboard locally (asks for a launch mode)
 ├── requirements-research.txt           # + claude-agent-sdk, for local research mode only
 ├── AGENTS.md                           # this file
 └── readme.md                           # user-facing intro + how to start (developer detail: docs/development.md)
@@ -135,6 +137,19 @@ order** — the first source with a non-empty `db_url` wins:
 3. **`src/config/configuration.json`** — local-dev fallback (git-ignored).
 
 The same code therefore runs unchanged on Streamlit Cloud, in GHA, and locally.
+
+**Launch modes.** `start.sh` asks for a mode and exports it as
+`MARKET_ATLAS_MODE`; `load_settings()` then applies `apply_launch_mode()`,
+which overrides only the local-only keys for that run:
+
+| Mode | `research_agents` | `research_replay` | `local_model` |
+|------|-------------------|-------------------|---------------|
+| `recorded` (default) | on | on (`research_record` off) | as configured |
+| `live` | on | off | as configured |
+| `local` | off | off | as configured, else `DEFAULT_LOCAL_MODEL` |
+| `standard` | off | off | `""` (as deployed) |
+
+Unset (Streamlit Cloud, GHA) changes nothing; an unknown mode raises.
 
 ### Required + optional fields
 
@@ -632,9 +647,11 @@ python -m src.research.suite --list     # FAANG + NVDA scenarios: recorded or mi
 python -m src.research.suite --record   # record missing scenarios live (billed); --force --only NAME to redo one
 python -m src.research.suite --replay   # replay every cassette (free), check it, write tests/cassettes/research/REPORT.md
 
-# Dashboard (creates .venv, installs packages, starts Ollama when local_model is set)
+# Dashboard: asks for a launch mode (Enter = recorded), creates .venv, installs
+# packages, starts Ollama when a local model is in use, starts Streamlit headless,
+# warms it up (src/dashboard/warmup.py) and only then opens the browser
 ./start.sh
-./start.sh --port 8502
+./start.sh --mode live --port 8502 --no-browser
 ```
 
 ---
@@ -733,7 +750,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 19. **Hide Streamlit's "Ask Google" / "Ask ChatGPT" helper anchors.** Streamlit 1.31+ injects them next to `st.error` / `st.exception` widgets. They surface internal SQL/error text to third-party AI tools. Global CSS in `app.py` hides any anchor with `href*="google.com/search"`, `chatgpt.com/?q="`, or `chat.openai.com/?q="`. The native "Copy" button is preserved.
 
-20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway.
+20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway. The `?warmup=1` run from `start.sh` (`src/dashboard/warmup.py`) is not logged as a `session_load`.
 
 21. **`PROMPT_VERSION` history is the changelog for prompt-affecting edits.** Every time prompts in `nl_to_sql.py`, `narrate.py`, or templates in `query_templates.py` change in a way that affects model output, bump `PROMPT_VERSION` in `cache.py` and add a one-line history entry. This invalidates stale cached entries deterministically — no operator action needed.
 
@@ -743,7 +760,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
-25. **Research mode is local-only and off by default.** `local_model` and `research_agents` go only in a local `configuration.json`. `claude-agent-sdk` is in `requirements-research.txt`, not `requirements.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it. With both settings unset, Ask AI behaves exactly as deployed.
+25. **Research mode is local-only and off by default.** `local_model` and `research_agents` go only in a local `configuration.json`. `claude-agent-sdk` is in `requirements-research.txt`, not `requirements.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it. With both settings unset, Ask AI behaves exactly as deployed. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
 
 26. **Research hints never touch the cached system prompts.** The router's `RESEARCH_HINT` and narrate's `RESEARCH_FOLLOWUP_HINT` go at the start of the *user* message, so `SYSTEM_PROMPT` stays byte-identical, and no `PROMPT_VERSION` bump is needed. `parse_routing_response(allow_research=True)` is the only way to get `RoutingResearch`; `narrate.parse_response(allow_why=True)` lets "why" follow-ups through but still blocks advice.
 
