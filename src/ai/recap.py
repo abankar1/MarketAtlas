@@ -53,12 +53,12 @@ Rules:
 - No heading, no date, no preamble: just the sentences.
 """
 
-_FACTS_SQL = """
+_FACTS_SQL_TEMPLATE = """
 WITH days AS (
   -- Recent trading days with a full set of bars (skips a partial day
   -- if an update is still running).
   SELECT ts FROM public.daily_bars
-  WHERE ts >= NOW() - INTERVAL '45 days'
+  WHERE {window}
   GROUP BY ts HAVING COUNT(*) >= 100
   ORDER BY ts DESC
   LIMIT 21
@@ -95,6 +95,21 @@ JOIN bars c1 ON c1.symbol = m.symbol AND c1.ts = d.d1
 JOIN bars c0 ON c0.symbol = m.symbol AND c0.ts = d.d0
 WHERE m.sp500 OR m.nasdaq100 OR m.dow30
 """
+_FACTS_SQL = _FACTS_SQL_TEMPLATE.format(window="ts >= NOW() - INTERVAL '45 days'")
+# The same facts for the last full trading day on or before a given date
+# (research tools). Param: day_end, from as_of_params().
+FACTS_AS_OF_SQL = _FACTS_SQL_TEMPLATE.format(
+    window="ts >= %(day_end)s - INTERVAL '45 days' AND ts < %(day_end)s"
+)
+
+
+def as_of_params(day: dt.date) -> dict[str, dt.datetime]:
+    """day_end = midnight UTC after `day`, so that day's bars are included."""
+    return {
+        "day_end": dt.datetime.combine(
+            day + dt.timedelta(days=1), dt.time(), tzinfo=dt.timezone.utc
+        )
+    }
 
 
 def _r(x: float) -> float:

@@ -118,6 +118,31 @@ def fetch_dow30_symbols(conn) -> list[str]:
         return [r[0] for r in cur.fetchall()]
 
 
+# One row per trading day after ts_from up to ts_to, newest first: date,
+# prev_date, close, change_pct (adjusted close vs the previous close, so a
+# split day doesn't show up as a fake move). Params: symbol, ts_from, ts_to
+# (see src.marketdata.trading_days.utc_day_bounds). The 14-day lookback
+# finds the close before the first day.
+DAILY_MOVES_SQL = """
+WITH b AS (
+  SELECT ts, close, adj_close,
+         LAG(adj_close) OVER (ORDER BY ts) AS prev_adj,
+         LAG(ts)        OVER (ORDER BY ts) AS prev_ts
+  FROM public.daily_bars
+  WHERE symbol = %(symbol)s
+    AND ts >= %(ts_from)s - INTERVAL '14 days'
+    AND ts <  %(ts_to)s
+)
+SELECT (ts AT TIME ZONE 'UTC')::date      AS date,
+       (prev_ts AT TIME ZONE 'UTC')::date AS prev_date,
+       close::float8                      AS close,
+       ((adj_close - prev_adj) / NULLIF(prev_adj, 0) * 100)::float8 AS change_pct
+FROM b
+WHERE ts >= %(ts_from)s + INTERVAL '1 day' AND prev_adj IS NOT NULL
+ORDER BY ts DESC
+"""
+
+
 def fetch_ohlcv(
     conn: psycopg.Connection,
     symbol: str,
