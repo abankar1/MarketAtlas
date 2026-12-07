@@ -3,7 +3,7 @@ type: Guide
 title: Market Atlas
 description: What Market Atlas does, what you can do with it, and how to start it on your own computer.
 tags: [market-atlas, stocks, dashboard, getting-started]
-timestamp: 2026-12-06T04:40:00Z
+timestamp: 2026-12-07T21:10:00Z
 audience: users
 ---
 
@@ -73,7 +73,7 @@ It asks which mode to start in. Press **Enter** for the first one:
    Each question costs a little (there's a spending cap per question).
 3. **Local model only**: everyday questions are answered by a model on
    your computer. No research team.
-4. **Standard**: works exactly like the hosted app.
+4. **Standard**: everyday questions only; no research team.
 
 Modes 2 and 3 are explained below. Your choice applies to this run only;
 your settings file isn't changed.
@@ -104,6 +104,10 @@ The start modes above switch on two extras for Ask AI:
   fall last week?"* go to a small team of AI agents. They look up the price
   moves, search the news and check each other's facts. The answer gives each
   reason with a confidence level and its sources.
+
+The hosted app has the research team too: turn on **Deep research** at the
+top of the Ask AI tab and ask a question. Live research is limited to a few
+questions a day across all visitors.
 
 In recorded mode the Ask AI tab lists the recorded questions as buttons.
 Click one to watch the team's answer play back. The **Use recorded runs**

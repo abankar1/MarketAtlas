@@ -92,6 +92,30 @@ def _check_limits() -> str | None:
     return None
 
 
+# Live research runs cost far more than everyday questions (up to the
+# per-question budget, usually $0.30-1.10), so the server also caps how many
+# start each day. Replays of recorded runs are free and don't count.
+_research_lock = threading.Lock()
+_research_count: dict[str, int] = {}
+
+
+def _check_research_limit(limit: int) -> str | None:
+    """Count one live research run; return a message if today's cap is reached."""
+    today = dt.date.today().isoformat()
+    with _research_lock:
+        if today not in _research_count:
+            _research_count.clear()
+            _research_count[today] = 0
+        if _research_count[today] >= limit:
+            return (
+                f"Deep research has reached today's limit of {limit} questions. "
+                "Please try again tomorrow, or turn off **Deep research** for a "
+                "quick answer from the price data."
+            )
+        _research_count[today] += 1
+    return None
+
+
 # Index dropdown label → membership column in fetch_index_overlap.
 _INDEX_MEMBER_COL = {
     "S&P 500": "in_sp500", "NASDAQ-100": "in_nasdaq100", "Dow 30": "in_dow30",
@@ -807,8 +831,33 @@ def render_ask_tab(
             f"🔎 Research mode: everyday questions run on {ai_client.label}. "
             "Questions about **why** something moved go to a team of Claude "
             "agents that searches the web (usually \\$0.30–1.10 and 1–3 minutes; "
-            f"capped at \\${research.budget_usd:.2f} per question)."
+            f"capped at \\${research.budget_usd:.2f} per question; "
+            f"{research.daily_limit} a day across all visitors). Turn on "
+            "**Deep research** to send any question to the team."
         )
+
+    # ---- Research switches, at the top so they're seen first ----
+    if research is not None:
+        with st.container(horizontal=True, key="ask_research_switches"):
+            st.toggle(
+                "Deep research",
+                key="ask_deep_research",
+                help=(
+                    "Send every question to the research team, a group of AI "
+                    "agents that reads the news and checks its facts, not just "
+                    "the ones asking why something moved."
+                ),
+            )
+            st.toggle(
+                "Use recorded runs",
+                key="ask_use_recordings",
+                disabled=not (research.api_key and research.db_url_readonly),
+                help=(
+                    "Answer research questions from recorded runs of the agent "
+                    "team instead of running it live: free, and the same as "
+                    "when it was recorded. Questions with no recording say so."
+                ),
+            )
 
     # ---- Example chips — click to run immediately ----
     # chat_input doesn't accept programmatic prefill, so a chip click sets a
@@ -1002,25 +1051,6 @@ def render_ask_tab(
             '<div data-ask-clear-history="true"></div>',
             unsafe_allow_html=True,
         )
-        if research is not None:
-            st.toggle(
-                "Deep research",
-                key="ask_deep_research",
-                help=(
-                    "Send every question to the research team, not just the "
-                    "ones asking why something moved."
-                ),
-            )
-            st.toggle(
-                "Use recorded runs",
-                key="ask_use_recordings",
-                disabled=not (research.api_key and research.db_url_readonly),
-                help=(
-                    "Answer research questions from recorded runs of the agent "
-                    "team instead of running it live: free, and the same as "
-                    "when it was recorded. Questions with no recording say so."
-                ),
-            )
         if st.button("Clear history", width="stretch"):
             st.session_state.ask_history = []
             st.session_state.ask_last_ticker = None
@@ -1174,6 +1204,8 @@ def render_ask_tab(
             # A replay is free and calls nothing, so it skips the limits and
             # the question log, and never becomes a session to resume live.
             limit_msg = None if (count_everyday or replaying) else _check_limits()
+            if limit_msg is None and not replaying:
+                limit_msg = _check_research_limit(research.daily_limit)
             if limit_msg is not None:
                 outcome = {"ok": False, "kind": "limit", "msg": limit_msg}
             else:

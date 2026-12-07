@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-07T01:49:09Z
+timestamp: 2026-12-07T21:10:00Z
 audience: developers
 ---
 
@@ -189,8 +189,14 @@ built with the Claude Agent SDK. `./start.sh` installs the extra package
 ```jsonc
 "research_agents": true,
 "research_model": "claude-sonnet-5-5",   // the lead agent; "claude-opus-5-5" also works
-"research_budget_usd": 1.5               // hard spending cap per question
+"research_budget_usd": 1.5,              // hard spending cap per question
+"research_daily_limit": 10               // live research questions per server per day
 ```
+
+The hosted app can turn the research team on too: add `research_agents = true`
+to the Streamlit secrets. The **Deep research** and **Use recorded runs**
+switches then appear at the top of the Ask AI tab for every visitor, and
+`research_daily_limit` caps live runs across all of them.
 
 The research team needs `anthropic_api_key` and `db_url_readonly`.
 `marketaux_token` adds a company-headlines tool.

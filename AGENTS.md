@@ -13,7 +13,7 @@ caching, and known behavioral constraints.
 **Stack:** Python 3.12 (cloud) / 3.14 (local), Streamlit, PostgreSQL (hosted on Neon), psycopg3, Plotly, Pandas, Marketstack API, Anthropic API.  
 **Hosting:** Streamlit Community Cloud serves the dashboard from the `release` branch; GitHub Actions runs the daily-update job (cron in `.github/workflows/daily-update.yml`) from `main`.  
 **Working directory:** repo root (all `python -m` commands run from here)  
-**Local research mode (optional, off by default):** on the owner's machine, everyday Ask AI questions can run on a local Ollama model and "why" questions on a research team built with the Claude Agent SDK. The deployed app never turns it on. See *Local Research Mode* below.
+**Local research mode (optional, off by default):** on the owner's machine, everyday Ask AI questions can run on a local Ollama model and "why" questions on a research team built with the Claude Agent SDK. The deployed app can turn on the research team (Deep research) with `research_agents = true` in its Streamlit secrets, capped at `research_daily_limit` live questions a day; the local model is never used there. See *Local Research Mode* below.
 
 ---
 
@@ -170,6 +170,7 @@ Unset (Streamlit Cloud, GHA) changes nothing; an unknown mode raises.
   "research_agents": false,                     // true = "why" questions go to the research team
   "research_model": "claude-sonnet-5-5",        // the lead agent; the specialists are always Sonnet 5.5
   "research_budget_usd": 1.5,                   // hard spending cap per research question
+  "research_daily_limit": 10,                   // live research questions per server per day (replays free)
   "research_record": false,                     // true = save each live research run as a cassette
   "research_replay": false                      // true = answer research questions from cassettes (no Claude calls)
 }
@@ -762,7 +763,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
-25. **Research mode is local-only and off by default.** `local_model` and `research_agents` go only in a local `configuration.json`. `claude-agent-sdk` is in `requirements-research.txt`, not `requirements.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it. With both settings unset, Ask AI behaves exactly as deployed. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
+25. **Research mode is off by default; the local model is local-only.** `local_model` goes only in a local `configuration.json`. `research_agents` can also be set in the Streamlit Cloud secrets, which turns on Deep research for visitors: `claude-agent-sdk` is in `requirements.txt`, but `src.research` is imported only when research mode is on. Live research runs are capped per server per day by `research_daily_limit` (default 10, `_check_research_limit` in `ask.py`, in-memory; replays don't count), on top of the per-question `research_budget_usd` and the per-session hourly limit. With both settings unset, Ask AI behaves as before. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
 
 26. **Research hints never touch the cached system prompts.** The router's `RESEARCH_HINT` and narrate's `RESEARCH_FOLLOWUP_HINT` go at the start of the *user* message, so `SYSTEM_PROMPT` stays byte-identical, and no `PROMPT_VERSION` bump is needed. `parse_routing_response(allow_research=True)` is the only way to get `RoutingResearch`; `narrate.parse_response(allow_why=True)` lets "why" follow-ups through but still blocks advice.
 
