@@ -6,16 +6,18 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-07T01:49:09Z"
+timestamp: "2026-12-07T21:10:00Z"
 ---
 
 # Ask AI research mode: how data flows through the system
 
-Research mode is a local-only extension of the Ask AI tab. Everyday data
-questions run on a local model through Ollama. Questions about *why*
-something moved go to a small team of Claude agents with web search. The
-deployed Streamlit Cloud app never turns it on: with `research_agents`
-unset, Ask AI behaves exactly as published.
+Research mode extends the Ask AI tab. Locally, everyday data questions
+can run on a local model through Ollama. Questions about *why* something
+moved go to a small team of Claude agents with web search. The deployed
+Streamlit Cloud app turns on the research team (the **Deep research**
+switch at the top of the tab) only with `research_agents = true` in its
+secrets; live runs are then capped at `research_daily_limit` a day (default
+10) across all visitors. The local model is never used there.
 
 ![System design](architecture/research-mode-architecture-16x9.png)
 
@@ -391,7 +393,7 @@ Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashbo
 .venv/bin/python -m src.ai.eval_router --research
 ```
 
-`claude-agent-sdk` is only in `requirements-research.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it.
+`claude-agent-sdk` is in `requirements.txt` so the hosted app can run the team, but `src.research` is imported only when research mode is on. To turn it on in the hosted app, add `research_agents = true` (and optionally `research_daily_limit`) to the Streamlit secrets; it also needs `anthropic_api_key` and `db_url_readonly` there.
 
 ---
 
