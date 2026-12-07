@@ -1463,7 +1463,7 @@ def _render_history_entry(
                             st.code(outcome["sql"], language="sql")
                     st.caption(f"Detail: {outcome['msg']}")
             elif kind in ("generation", "ai_error"):
-                if "Start Ollama" in (outcome.get("msg") or ""):
+                if "Ollama" in (outcome.get("msg") or ""):  # local server down or not started
                     st.error(outcome["msg"].removeprefix("router: "))
                     return
                 st.error(

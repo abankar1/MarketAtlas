@@ -3,6 +3,7 @@ import httpx
 import pytest
 
 from src.ai import client as client_mod
+from src.ai import local_server
 from src.ai.client import AIClient, LocalModelUnavailable, check_local_model
 
 
@@ -110,11 +111,36 @@ def test_anthropic_stop_reason_untouched(capture):
     assert r.stop_reason == "end_turn"
 
 
-def test_local_connect_error_says_start_ollama(capture):
+def test_local_connect_error_says_start_ollama(capture, monkeypatch):
     _, state = capture
     state["raise"] = httpx.ConnectError("refused")
-    with pytest.raises(LocalModelUnavailable, match="Start Ollama"):
+    monkeypatch.setattr(local_server, "ensure_running", lambda url: "Ollama didn't start; see log.")
+    with pytest.raises(LocalModelUnavailable, match="Ollama didn't start"):
         AIClient(model="q", base_url="http://localhost:11434").complete("S", "u")
+
+
+def test_local_server_started_on_first_use_then_retried(capture, monkeypatch):
+    calls, state = capture
+    started = []
+
+    def start(url):  # the server comes up, so the retry goes through
+        started.append(url)
+        state["raise"] = None
+        return None
+
+    state["raise"] = httpx.ConnectError("refused")
+    monkeypatch.setattr(local_server, "ensure_running", start)
+    r = AIClient(model="q", base_url="http://localhost:11434").complete("S", "u")
+    assert started == ["http://localhost:11434"] and len(calls) == 2
+    assert r.text == "<json>{}"
+
+
+def test_anthropic_connect_error_never_starts_ollama(capture, monkeypatch):
+    _, state = capture
+    state["raise"] = httpx.ConnectError("refused")
+    monkeypatch.setattr(local_server, "ensure_running", lambda url: pytest.fail("started"))
+    with pytest.raises(client_mod.AIClientError):
+        AIClient(api_key="k").complete("S", "u")
 
 
 class _RouterClient:
@@ -159,4 +185,35 @@ def test_check_local_model(monkeypatch):
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr(client_mod.httpx, "get", down)
+    # Can't be started here (e.g. Ollama not installed): say how to start it.
+    monkeypatch.setattr(local_server, "can_start", lambda url: False)
     assert "isn't running" in check_local_model("http://localhost:11434", "qwen3.8:27b")
+    # Can be started on first use: fine if the model is on disk, nothing starts now.
+    monkeypatch.setattr(local_server, "can_start", lambda url: True)
+    monkeypatch.setattr(local_server, "ensure_running", lambda url: pytest.fail("started"))
+    monkeypatch.setattr(local_server, "model_downloaded", lambda m: True)
+    assert check_local_model("http://localhost:11434", "qwen3.8:27b") is None
+    monkeypatch.setattr(local_server, "model_downloaded", lambda m: False)
+    assert "ollama pull qwen3.8:27b" in check_local_model("http://localhost:11434", "qwen3.8:27b")
+
+
+def test_model_downloaded_reads_manifests(tmp_path, monkeypatch):
+    lib = tmp_path / "manifests" / "registry.ollama.ai" / "library"
+    (lib / "qwen3.8").mkdir(parents=True)
+    (lib / "qwen3.8" / "27b").write_text("{}")
+    (lib / "nomic-embed-text").mkdir()
+    (lib / "nomic-embed-text" / "latest").write_text("{}")
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path))
+    assert local_server.model_downloaded("qwen3.8:27b") is True
+    assert local_server.model_downloaded("nomic-embed-text") is True
+    assert local_server.model_downloaded("qwen3.8:8b") is False
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "missing"))
+    assert local_server.model_downloaded("qwen3.8:27b") is None
+
+
+def test_only_local_urls_can_be_started(monkeypatch):
+    monkeypatch.setattr(local_server.shutil, "which", lambda name: "/usr/bin/ollama")
+    assert local_server.can_start("http://localhost:11434")
+    assert local_server.can_start("http://127.0.0.1:11434")
+    assert not local_server.can_start("http://gpu-box:11434")
+    assert "isn't reachable" in local_server.ensure_running("http://gpu-box:1")

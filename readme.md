@@ -98,7 +98,8 @@ The start modes above switch on two extras for Ask AI:
 - **A model on your own computer.** Everyday questions are answered by a
   free model running on your machine through [Ollama](https://ollama.com),
   so they cost nothing. Install Ollama and download the model once
-  (`ollama pull qwen3.8:27b`); `./start.sh` starts Ollama for you.
+  (`ollama pull qwen3.8:27b`). Ollama starts by itself when the first
+  question needs it, and stops when the dashboard does.
 - **A research team for "why" questions.** Questions like *"Why did NVDA
   fall last week?"* go to a small team of AI agents. They look up the price
   moves, search the news and check each other's facts. The answer gives each

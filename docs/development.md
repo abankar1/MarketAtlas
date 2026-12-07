@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-06T04:40:00Z
+timestamp: 2026-12-07T01:49:09Z
 audience: developers
 ---
 
@@ -167,16 +167,19 @@ the generated SQL and the one-line answer run on a model served by
 ollama pull qwen3.8:27b
 ```
 
-`./start.sh` starts Ollama if it isn't running and stops it again when the
-dashboard exits.
+Ollama starts only when it's needed. `./start.sh` checks that it's installed
+and the model is downloaded, but doesn't start it. The first everyday Ask AI
+question starts `ollama serve` (`src/ai/local_server.py`), and the dashboard
+stops it again when it exits. A server you started yourself is used as is and
+left running.
 
 ```jsonc
 "local_model": "qwen3.8:27b",
 "local_model_url": "http://localhost:11434"   // the default
 ```
 
-If Ollama isn't running, the tab says so. It never switches to Claude on
-its own.
+If Ollama can't be started (not installed, or `local_model_url` points at
+another machine), the tab says why. It never switches to Claude on its own.
 
 **"Why" questions go to a research team.** With `research_agents` on,
 questions like "Why did NVDA fall last week?" go to a team of Claude agents
@@ -440,6 +443,7 @@ Market Atlas/
 │   │   └── repositories.py             # all SQL — upserts, fetches, nl_queries + usage_events log
 │   ├── ai/
 │   │   ├── client.py                   # Anthropic Messages API wrapper (httpx)
+│   │   ├── local_server.py             # starts Ollama on first use, stops it on exit
 │   │   ├── query_templates.py          # pre-approved SQL templates (Ask AI primary path)
 │   │   ├── intent_router.py            # Claude call: question → template name + params
 │   │   ├── nl_to_sql.py                # free-form NL → SQL fallback

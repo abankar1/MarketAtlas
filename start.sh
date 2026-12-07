@@ -21,8 +21,9 @@
 #      settings for this run (your config file isn't changed);
 #   4. installs requirements.txt, or requirements-research.txt for the
 #      research modes, whenever those files change;
-#   5. when a local model is in use, starts Ollama if it isn't running (and
-#      stops it again on exit) and checks the model is pulled;
+#   5. when a local model is in use, checks Ollama is installed and the model
+#      is downloaded. Ollama itself starts only when the first everyday Ask AI
+#      question needs it, and stops when the dashboard does;
 #   6. starts Streamlit, runs the first page once in the background, and
 #      only then opens the browser, so the page shows up ready.
 set -euo pipefail
@@ -151,16 +152,23 @@ if [ "$INSTALL" = "1" ]; then
 fi
 
 # 5. Ollama -------------------------------------------------------------------
-OLLAMA_PID=""
+# Not started here: the app starts it on the first everyday Ask AI question
+# and stops it on exit. If the app is killed first, its PID file lets this
+# script stop it.
+OLLAMA_PIDFILE="$HOME/.cache/market-atlas/ollama.pid"
 APP_PID=""
 cleanup() {
   if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
     kill -TERM "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
   fi
-  if [ -n "$OLLAMA_PID" ]; then
-    say "Stopping the Ollama server this script started"
-    kill -TERM "$OLLAMA_PID" 2>/dev/null || true
+  if [ -f "$OLLAMA_PIDFILE" ]; then
+    OPID="$(cat "$OLLAMA_PIDFILE" 2>/dev/null || true)"
+    if [ -n "$OPID" ] && ps -p "$OPID" -o comm= 2>/dev/null | grep -q ollama; then
+      say "Stopping the Ollama server the dashboard started"
+      kill -TERM "$OPID" 2>/dev/null || true
+    fi
+    rm -f "$OLLAMA_PIDFILE"
   fi
 }
 trap cleanup EXIT
@@ -168,28 +176,25 @@ trap 'echo; say "Stopping"; exit 130' INT TERM
 
 if [ -n "$LOCAL_MODEL" ]; then
   URL="${LOCAL_URL:-http://localhost:11434}"
-  if ! curl -fsS --max-time 2 "$URL/api/tags" >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 "$URL/api/tags" >/dev/null 2>&1; then
+    OLLAMA_STATE="already running"
+    TAGS="$(curl -fsS --max-time 5 "$URL/api/tags" 2>/dev/null || true)"
+    [[ "$TAGS" == *"\"$LOCAL_MODEL\""* ]] && PULLED=1 || PULLED=0
+  else
     case "$URL" in
       http://localhost:*|http://127.0.0.1:*)
         command -v ollama >/dev/null 2>&1 ||
           fail "This mode uses a local model, but Ollama isn't installed (brew install ollama)."
-        LOG="${TMPDIR:-/tmp}/market-atlas-ollama.log"
-        say "Starting Ollama (log: $LOG)"
-        OLLAMA_HOST="${URL#http://}" ollama serve >"$LOG" 2>&1 &
-        OLLAMA_PID=$!
-        for _ in $(seq 1 30); do
-          curl -fsS --max-time 1 "$URL/api/tags" >/dev/null 2>&1 && break
-          sleep 0.5
-        done
-        curl -fsS --max-time 2 "$URL/api/tags" >/dev/null 2>&1 ||
-          fail "Ollama didn't start; see $LOG"
+        OLLAMA_STATE="starts on the first everyday question"
+        PULLED="$("$PY" -c 'import sys
+from src.ai.local_server import model_downloaded
+print({True: 1, False: 0, None: 1}[model_downloaded(sys.argv[1])])' "$LOCAL_MODEL" 2>/dev/null || echo 1)"
         ;;
       *) fail "Ollama isn't reachable at $URL. Start it there, or pick another mode." ;;
     esac
   fi
-  TAGS="$(curl -fsS --max-time 5 "$URL/api/tags" 2>/dev/null || true)"
-  if [[ "$TAGS" != *"\"$LOCAL_MODEL\""* ]]; then
-    say "Warning: $LOCAL_MODEL isn't downloaded yet. Run: ollama pull $LOCAL_MODEL"
+  if [ "$PULLED" != "1" ]; then
+    say "Warning: $LOCAL_MODEL isn't downloaded yet. Run: ollama serve, then ollama pull $LOCAL_MODEL"
   fi
 fi
 
@@ -200,7 +205,7 @@ case "$MODE" in
   standard) say "Mode: standard, as deployed" ;;
 esac
 if [ -n "$LOCAL_MODEL" ]; then
-  say "Everyday Ask AI questions: $LOCAL_MODEL on Ollama"
+  say "Everyday Ask AI questions: $LOCAL_MODEL on Ollama ($OLLAMA_STATE)"
 else
   say "Everyday Ask AI questions: Claude"
 fi

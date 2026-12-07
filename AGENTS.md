@@ -33,6 +33,7 @@ repo root/
 │   ├── ai/
 │   │   ├── __init__.py
 │   │   ├── client.py                   # Anthropic Messages API wrapper (httpx); base_url → local Ollama
+│   │   ├── local_server.py             # starts Ollama on first use, stops it on exit; model-on-disk check
 │   │   ├── query_templates.py          # pre-approved SQL templates + render() (Ask AI primary path)
 │   │   ├── intent_router.py            # Claude call: question → template name + params
 │   │   ├── nl_to_sql.py                # free-form NL → SQL fallback
@@ -648,7 +649,8 @@ python -m src.research.suite --record   # record missing scenarios live (billed)
 python -m src.research.suite --replay   # replay every cassette (free), check it, write tests/cassettes/research/REPORT.md
 
 # Dashboard: asks for a launch mode (Enter = recorded), creates .venv, installs
-# packages, starts Ollama when a local model is in use, starts Streamlit headless,
+# packages, checks Ollama and the model when a local model is in use (Ollama itself
+# starts on the first everyday question; src/ai/local_server.py), starts Streamlit headless,
 # warms it up (src/dashboard/warmup.py) and only then opens the browser
 ./start.sh
 ./start.sh --mode live --port 8502 --no-browser
@@ -771,7 +773,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
     - waits at least 120 s;
     - reports `stop_sequence` when Ollama strips a requested stop sequence but says `end_turn`.
 
-    The router also accepts a bare `{...}` from a local model (qwen sometimes drops the opening `<json>`). If Ollama is down, the tab says "Start Ollama"; it never falls back to Claude.
+    The router also accepts a bare `{...}` from a local model (qwen sometimes drops the opening `<json>`). Ollama is started only when needed: the first local call that can't connect runs `local_server.ensure_running()`, which starts `ollama serve` for a localhost URL (if installed), retries once, and stops that server when the process exits (`atexit`; its PID goes to `~/.cache/market-atlas/ollama.pid` so `start.sh` can stop it if the app is killed). A server that was already running is used and never stopped. If it can't be started, the tab says why; it never falls back to Claude.
 
 28. **Research runs are isolated and capped.** `build_options` keeps the owner's `~/.claude` out of a run:
     - The only built-ins are `Agent`, `WebSearch` and `WebFetch`, plus the in-process `market` tools. There's no Bash, Read, Write or Edit.
@@ -798,7 +800,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 Claude integration is organized under `src/ai/`:
 
-- `client.py` — `AIClient` wrapping the Anthropic Messages API via `httpx`. Supports prompt caching via `cacheable_system=True` (marks the system block with `cache_control={"type": "ephemeral"}`). Returns `AIResponse` with input/output/cache token counts. With a `base_url` other than Anthropic's it talks to a local Ollama server instead (constraint 27); `label` adds "(local)", and `check_local_model(url, model)` checks the server and the model before use.
+- `client.py` — `AIClient` wrapping the Anthropic Messages API via `httpx`. Supports prompt caching via `cacheable_system=True` (marks the system block with `cache_control={"type": "ephemeral"}`). Returns `AIResponse` with input/output/cache token counts. With a `base_url` other than Anthropic's it talks to a local Ollama server instead (constraint 27); `label` adds "(local)", and `check_local_model(url, model)` checks the server and the model before use; with the server down but startable it checks the model on disk and starts nothing.
 - `query_templates.py` — registry of **pre-approved parameterized SQL templates** (the Ask AI tab primary path). Each `QueryTemplate` declares a `name`, `description`, `sql` (with psycopg `%(name)s` placeholders for strings/dates and `{name}` placeholders for ints/floats), a typed `ParamSpec` per param (allowlist for sectors / indices, min/max for numerics, regex for symbols), and 1-3 NL examples. `render(template_name, params)` validates every param then returns `(sql, bound_params)`. Module import runs every template through sqlglot to catch authoring bugs at startup.
 - `intent_router.py` — single Claude call that maps a question to either a template name + extracted params, or `null` (no match). The model **never sees the SQL bodies of templates** — only their names, descriptions, and NL examples. Output is JSON wrapped in `<json>...</json>` tags. Accepts `recent_turns` for multi-turn context. With `research=True` (local research mode) a hint lets it answer `{"template": null, "research": true}`, which returns `RoutingResearch`.
 - `nl_to_sql.py` — free-form NL→SQL **fallback** generator (used only when the router returns `null`). Holds the system prompt with schema DDL + 11-sector GICS enum + few-shot examples including a CANNOT_ANSWER refusal (sentence-cased, sentence-terminated).

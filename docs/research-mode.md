@@ -6,7 +6,7 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-06T04:40:00Z"
+timestamp: "2026-12-07T01:49:09Z"
 ---
 
 # Ask AI research mode: how data flows through the system
@@ -385,7 +385,7 @@ These keys go only in a local `src/config/configuration.json`; leave them out of
 | `research_record` | `false` | Save each live research run as a cassette |
 | `research_replay` | `false` | Answer research questions from cassettes; no Claude calls |
 
-Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashboard with `./start.sh` and pick a mode: `recorded` (the default) or `live` turn research on, `local` uses only the local model, `standard` is as deployed. The mode overrides `research_agents`, `research_replay` and `local_model` for that run (`MARKET_ATLAS_MODE`, applied in `settings.apply_launch_mode`), so the keys above only need setting for what the modes leave alone, such as `research_model` and `research_budget_usd`. With `local_model` set it starts Ollama if needed (and stops it on exit); with `research_agents` on it installs `requirements-research.txt`. To check the router on the local model (free):
+Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashboard with `./start.sh` and pick a mode: `recorded` (the default) or `live` turn research on, `local` uses only the local model, `standard` is as deployed. The mode overrides `research_agents`, `research_replay` and `local_model` for that run (`MARKET_ATLAS_MODE`, applied in `settings.apply_launch_mode`), so the keys above only need setting for what the modes leave alone, such as `research_model` and `research_budget_usd`. With `local_model` set it checks Ollama is installed and the model downloaded; Ollama itself starts on the first everyday question and stops when the dashboard does; with `research_agents` on it installs `requirements-research.txt`. To check the router on the local model (free):
 
 ```bash
 .venv/bin/python -m src.ai.eval_router --research
@@ -435,7 +435,8 @@ An Opus 5.5 lead costs roughly twice as much per token as a Sonnet lead.
 
 | What happens | What the user sees | Status in `nl_queries` |
 |---|---|---|
-| Ollama not running / model not pulled | "Start Ollama" / "pull the model" on the tab; nothing is sent to Claude | none |
+| Ollama not running | started on the first everyday question, stopped on exit; if it can't start, the tab says why and nothing is sent to Claude | none |
+| Model not pulled | "pull the model" on the tab; nothing is sent to Claude | none |
 | SDK not installed | Setup note: install `requirements-research.txt` | none |
 | Budget reached | The answer so far, with a warning; marked not fact-checked if the checker didn't finish | `budget_exceeded` |
 | Turn limit reached | Same, with a turn-limit warning | `max_turns` |

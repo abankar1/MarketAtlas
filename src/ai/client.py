@@ -12,6 +12,8 @@ from typing import Any, Optional
 
 import httpx
 
+from src.ai import local_server
+
 
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 ANTHROPIC_URL = f"{ANTHROPIC_BASE_URL}/v1/messages"
@@ -139,31 +141,7 @@ class AIClient:
             "content-type": "application/json",
         }
 
-        who = "Local model server" if self.local else "Anthropic API"
-        try:
-            with httpx.Client(timeout=self.timeout) as client:
-                r = client.post(self.url, json=payload, headers=headers)
-                r.raise_for_status()
-                data = r.json()
-        except httpx.HTTPStatusError as e:
-            raise AIClientError(
-                f"{who} returned {e.response.status_code}: "
-                f"{e.response.text[:500]}"
-            ) from e
-        except httpx.ConnectError as e:
-            if self.local:
-                raise LocalModelUnavailable(
-                    f"Can't reach the local model server at {self.base_url}. "
-                    "Start Ollama (`ollama serve`) and try again."
-                ) from e
-            raise AIClientError(f"{who} request failed: {e}") from e
-        except httpx.TimeoutException as e:
-            raise AIClientError(
-                f"{who} timed out after {self.timeout:.0f}s"
-                + (" (the model may still be loading; try again)." if self.local else ".")
-            ) from e
-        except httpx.RequestError as e:
-            raise AIClientError(f"{who} request failed: {e}") from e
+        data = self._post(payload, headers)
 
         text = "".join(
             block["text"] for block in data["content"] if block["type"] == "text"
@@ -187,11 +165,49 @@ class AIClient:
             model=data.get("model", self.model),
         )
 
+    def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+        """POST to the Messages endpoint. A local server that isn't running is
+        started once (see local_server) and the request sent again."""
+        who = "Local model server" if self.local else "Anthropic API"
+        for attempt in (1, 2):
+            try:
+                with httpx.Client(timeout=self.timeout) as client:
+                    r = client.post(self.url, json=payload, headers=headers)
+                    r.raise_for_status()
+                    return r.json()
+            except httpx.HTTPStatusError as e:
+                raise AIClientError(
+                    f"{who} returned {e.response.status_code}: "
+                    f"{e.response.text[:500]}"
+                ) from e
+            except httpx.ConnectError as e:
+                if not self.local:
+                    raise AIClientError(f"{who} request failed: {e}") from e
+                problem = local_server.ensure_running(self.base_url) if attempt == 1 else None
+                if attempt == 1 and problem is None:
+                    continue
+                raise LocalModelUnavailable(
+                    problem
+                    or f"Can't reach the local model server at {self.base_url}. "
+                    "Start Ollama (`ollama serve`) and try again."
+                ) from e
+            except httpx.TimeoutException as e:
+                raise AIClientError(
+                    f"{who} timed out after {self.timeout:.0f}s"
+                    + (" (the model may still be loading; try again)." if self.local else ".")
+                ) from e
+            except httpx.RequestError as e:
+                raise AIClientError(f"{who} request failed: {e}") from e
+        raise AssertionError("unreachable")
+
 
 def check_local_model(base_url: str, model: str, timeout: float = 2.0) -> str | None:
     """
-    None if an Ollama server at `base_url` is up and has `model` pulled,
-    otherwise a short message saying what to do. Uses Ollama's /api/tags.
+    None if `model` looks usable, otherwise a short message saying what to do.
+
+    With the server up, asks it (/api/tags). With it down, that's fine when it
+    can be started on first use (local URL, Ollama installed): the model is
+    then looked up on disk, and nothing is started here.
     """
     base = normalise_base_url(base_url)
     try:
@@ -199,6 +215,13 @@ def check_local_model(base_url: str, model: str, timeout: float = 2.0) -> str | 
         r.raise_for_status()
         names = {m.get("name") for m in r.json().get("models", [])}
     except httpx.ConnectError:
+        if local_server.can_start(base):
+            if local_server.model_downloaded(model) is False:
+                return (
+                    f"The local model `{model}` isn't downloaded. "
+                    f"Run `ollama serve`, then `ollama pull {model}` in another terminal."
+                )
+            return None
         return (
             f"The local model server isn't running at {base}. "
             "Start Ollama (`ollama serve`) and reload."
