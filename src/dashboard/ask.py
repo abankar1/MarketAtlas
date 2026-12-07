@@ -25,10 +25,11 @@ from src.ai.cache import (
     lookup_route,
     store_ai_sql,
     store_route_miss,
+    store_route_research,
     store_route_template,
 )
 from src.ai.client import AIClient, AIClientError
-from src.ai.intent_router import RoutedTemplate, RoutingMiss, route
+from src.ai.intent_router import RoutedTemplate, RoutingMiss, RoutingResearch, route
 from src.ai.narrate import summarize as narrate_result
 from src.ai.nl_to_sql import (
     CannotAnswerError,
@@ -47,6 +48,14 @@ from src.db.readonly import (
 )
 from src.db.repositories import log_nl_query, log_usage_event
 from src.dashboard.ask_charts import build_answer_chart
+from src.dashboard.ask_research import (
+    log_research,
+    looks_like_why,
+    outcome_for,
+    render_research_entry,
+    render_thinking,
+    run_with_progress,
+)
 from src.dashboard.data import fetch_index_overlap
 
 
@@ -116,6 +125,12 @@ def _open_in_stock_detail(symbol: str, db_url: str) -> None:
 
 def _ask_followup(question: str) -> None:
     st.session_state["_ask_pending_example"] = question
+
+
+def _ask_research(question: str) -> None:
+    """Research mode: re-ask a question the data couldn't answer, as research."""
+    st.session_state["_ask_pending_example"] = question
+    st.session_state["_ask_force_research"] = True
 
 
 # Desktop sees the full sentence-form examples — fits two columns at
@@ -201,6 +216,7 @@ def _attach_narrative(
     *,
     last_ticker: str | None = None,
     recent_turns: tuple | list | None = None,
+    research: bool = False,
 ) -> dict:
     """
     Best-effort one-liner summary attached to a successful outcome. Mutates
@@ -222,7 +238,7 @@ def _attach_narrative(
         return outcome
     narration = narrate_result(
         ai_client, question, r.columns, r.rows,
-        last_ticker=last_ticker, recent_turns=recent_turns,
+        last_ticker=last_ticker, recent_turns=recent_turns, research=research,
     )
     if narration is None:
         return outcome
@@ -242,9 +258,15 @@ def _run_query(
     last_ticker: str | None = None,
     recent_turns: tuple | list | None = None,
     session_id: str | None = None,
+    research_mode: bool = False,
 ) -> dict:
     """
     Route → render → execute, with the AI-SQL flow as the fallback path.
+
+    research_mode (local research setup only): the router may answer
+    "needs research", returned as {"ok": False, "kind": "research"} for the
+    caller to hand to the research team; follow-ups may include "why"
+    questions.
 
     `recent_turns` is the conversational memory window — passed all the
     way down to router / nl-to-sql / narrate prompts and folded into all
@@ -260,13 +282,17 @@ def _run_query(
     # runs against the current DB state, so daily data changes are picked up.
     model_id = ai_client.model
     t_hash = _hash_turns(recent_turns)
+    mode = "research" if research_mode else ""
     route_hit = lookup_route(
         question, model_id, last_ticker=last_ticker, transcript_hash=t_hash,
+        mode=mode,
     )
     routed_from_cache = False
 
     if route_hit is not None:
         routed_from_cache = True
+        if route_hit.kind == "research":
+            return {"ok": False, "kind": "research", "msg": ""}
         if route_hit.kind == "template":
             routing = RoutedTemplate(
                 name=route_hit.name,
@@ -290,6 +316,7 @@ def _run_query(
             routing = route(
                 ai_client, question,
                 last_ticker=last_ticker, recent_turns=recent_turns,
+                research=research_mode,
             )
         except GenerationError as e:
             _log_summary(
@@ -319,15 +346,25 @@ def _run_query(
         # Cache the successful routing decision (including a deliberate miss
         # — re-asking the same out-of-template question shouldn't burn another
         # router call).
+        if isinstance(routing, RoutingResearch):
+            store_route_research(
+                question, model_id,
+                last_ticker=last_ticker, transcript_hash=t_hash,
+            )
+            _log_summary(
+                question, model=model_id, status="research", path="research",
+                input_tokens=routing.input_tokens, output_tokens=routing.output_tokens,
+            )
+            return {"ok": False, "kind": "research", "msg": ""}
         if isinstance(routing, RoutedTemplate):
             store_route_template(
                 question, model_id, routing.name, routing.params,
-                last_ticker=last_ticker, transcript_hash=t_hash,
+                last_ticker=last_ticker, transcript_hash=t_hash, mode=mode,
             )
         else:
             store_route_miss(
                 question, model_id,
-                last_ticker=last_ticker, transcript_hash=t_hash,
+                last_ticker=last_ticker, transcript_hash=t_hash, mode=mode,
             )
 
     if isinstance(routing, RoutedTemplate):
@@ -374,7 +411,8 @@ def _run_query(
                     "cache_creation": routing.cache_creation_tokens,
                 },
             }, ai_client, question,
-            last_ticker=last_ticker, recent_turns=recent_turns)
+            last_ticker=last_ticker, recent_turns=recent_turns,
+            research=research_mode)
         except TemplateError as e:
             # Param mismatch from the router (e.g. unknown sector). Don't
             # fall through to AI-SQL — the model already chose this template,
@@ -527,7 +565,8 @@ def _run_query(
                 "cache_creation": generated.cache_creation_tokens + router_tokens["cache_creation"],
             },
         }, ai_client, question,
-        last_ticker=last_ticker, recent_turns=recent_turns)
+        last_ticker=last_ticker, recent_turns=recent_turns,
+        research=research_mode)
 
     except CannotAnswerError as e:
         _log_summary(
@@ -552,7 +591,10 @@ def _run_query(
         
                 session_id=session_id,
             )
-        return {"ok": False, "kind": "cannot_answer", "msg": e.detail or str(e)}
+        return {
+            "ok": False, "kind": "cannot_answer", "msg": e.detail or str(e),
+            "can_research": research_mode,
+        }
 
     except UnsafeSQLError as e:
         _log_summary(
@@ -665,8 +707,17 @@ def render_ask_tab(
     ai_client: AIClient | None,
     db_url_readonly: str | None,
     db_url: str,
+    *,
+    research=None,
+    local_issue: str | None = None,
 ) -> None:
-    """Render the Ask tab. Entry point called from app.py."""
+    """
+    Render the Ask tab. Entry point called from app.py.
+
+    research: a src.research.orchestrator.ResearchConfig when research mode
+    is on (local setup only), else None. local_issue: what's wrong with the
+    local model server, if anything.
+    """
 
     # ---- Configuration check ----
     if ai_client is None:
@@ -699,6 +750,33 @@ def render_ask_tab(
         # "their names" or "drop the bottom 3" resolve when last_ticker
         # alone isn't enough (multi-stock previous results clear it).
         st.session_state.ask_recent_turns = []
+    if "ask_research_session" not in st.session_state:
+        # Research follow-ups continue the same agent conversation.
+        st.session_state.ask_research_session = None
+
+    # ---- Recorded research runs (local research mode) ----
+    # "Use recorded runs" answers research questions from cassettes
+    # (tests/cassettes/research): the same progress, answer, data and trail,
+    # replayed with no Claude, database or Marketaux calls. It starts on when
+    # research_replay is set, and stays on when there is no API key to go live.
+    recordings: list[dict] = []
+    replaying = False
+    if research is not None:
+        import dataclasses
+
+        from src.research import cassettes
+
+        recordings = [r for r in cassettes.shelf() if r.get("question")]
+        can_go_live = bool(research.api_key and research.db_url_readonly)
+        if "ask_use_recordings" not in st.session_state or not can_go_live:
+            st.session_state.ask_use_recordings = bool(research.replay_dir) or not can_go_live
+        replaying = bool(st.session_state.ask_use_recordings)
+        research = dataclasses.replace(
+            research,
+            replay_dir=(research.replay_dir or str(cassettes.DEFAULT_DIR)) if replaying else None,
+            replay_speed=(research.replay_speed or 4.0) if replaying else research.replay_speed,
+            record_dir=None if replaying else research.record_dir,
+        )
     if "_ask_scroll_pending" not in st.session_state:
         # One-shot flag — set right before st.rerun() when a new query has
         # been appended, consumed on the next render to emit a scrollIntoView
@@ -715,6 +793,22 @@ def render_ask_tab(
         "S&P 500, NASDAQ-100, and Dow 30 — built for market analysis and "
         "trend exploration, not forecasting future performance."
     )
+    if local_issue:
+        st.warning(local_issue)
+    if research is not None and replaying:
+        st.caption(
+            f"🔎 Research mode, **recorded runs**: questions about **why** something "
+            f"moved replay one of {len(recordings)} recorded research-team runs "
+            "(no Claude calls, no cost). Pick one below, or turn off "
+            "**Use recorded runs** to ask the team live."
+        )
+    elif research is not None:
+        st.caption(
+            f"🔎 Research mode: everyday questions run on {ai_client.label}. "
+            "Questions about **why** something moved go to a team of Claude "
+            "agents that searches the web (usually \\$0.30–1.10 and 1–3 minutes; "
+            f"capped at \\${research.budget_usd:.2f} per question)."
+        )
 
     # ---- Example chips — click to run immediately ----
     # chat_input doesn't accept programmatic prefill, so a chip click sets a
@@ -865,6 +959,21 @@ def render_ask_tab(
                 st.session_state["_ask_pending_example"] = ex
                 st.rerun()
 
+    # Recorded research questions: one click replays the team's run.
+    if replaying and recordings:
+        with st.container():
+            st.markdown("**Recorded research questions:**")
+            rec_cols = st.columns(2)
+            for i, rec in enumerate(sorted(recordings, key=lambda r: r["question"])):
+                with rec_cols[i % 2]:
+                    st.button(
+                        rec["question"], key=f"ask_rec_{i}", width="stretch",
+                        icon=":material/travel_explore:",
+                        help=f"Recorded {str(rec.get('recorded') or '')[:10]} · "
+                             f"cost then ${rec.get('cost_usd') or 0:.2f} · replay is free",
+                        on_click=_ask_research, args=(rec["question"],),
+                    )
+
     # ---- Input — st.chat_input gives us Enter-to-submit natively ----
     # Trade-off: chat_input is single-line (no Shift+Enter newline support).
     # Custom JS to map Enter onto a text_area + button is unreliable because
@@ -893,10 +1002,30 @@ def render_ask_tab(
             '<div data-ask-clear-history="true"></div>',
             unsafe_allow_html=True,
         )
+        if research is not None:
+            st.toggle(
+                "Deep research",
+                key="ask_deep_research",
+                help=(
+                    "Send every question to the research team, not just the "
+                    "ones asking why something moved."
+                ),
+            )
+            st.toggle(
+                "Use recorded runs",
+                key="ask_use_recordings",
+                disabled=not (research.api_key and research.db_url_readonly),
+                help=(
+                    "Answer research questions from recorded runs of the agent "
+                    "team instead of running it live: free, and the same as "
+                    "when it was recorded. Questions with no recording say so."
+                ),
+            )
         if st.button("Clear history", width="stretch"):
             st.session_state.ask_history = []
             st.session_state.ask_last_ticker = None
             st.session_state.ask_recent_turns = []
+            st.session_state.ask_research_session = None
             st.rerun()
     if clear_cache_col is not None:
         with clear_cache_col:
@@ -922,6 +1051,11 @@ def render_ask_tab(
     # the conversation (chat-style) instead of floating above older
     # entries.
     pending = submitted or st.session_state.pop("_ask_pending_example", None)
+    force_research = bool(st.session_state.pop("_ask_force_research", False))
+    # Everyday questions on a local model cost nothing, so only questions
+    # that may call Anthropic count toward the limits (research is counted
+    # when it starts, below).
+    count_everyday = not ai_client.local
     pending_trimmed: str | None = None
     if pending:
         candidate = pending.strip()
@@ -929,7 +1063,7 @@ def render_ask_tab(
             st.warning(
                 f"Please ask a longer question (at least {_MIN_CHARS} characters)."
             )
-        elif (limit_msg := _check_limits()) is not None:
+        elif count_everyday and (limit_msg := _check_limits()) is not None:
             st.warning(limit_msg)
         else:
             pending_trimmed = candidate
@@ -959,19 +1093,17 @@ def render_ask_tab(
     # the AI roundtrip runs synchronously while the CSS dots animate.
     if pending_trimmed is not None:
         trimmed = pending_trimmed
+        deep = research is not None and (
+            force_research
+            or st.session_state.get("ask_deep_research", False)
+            or looks_like_why(trimmed)
+        )
         thinking = st.empty()
-        with thinking.container():
-            with st.container(border=True):
-                st.markdown(f"**Q:** {trimmed}")
-                st.markdown(
-                    '<div class="ask-thinking">'
-                    '<div class="ask-thinking-dot"></div>'
-                    '<div class="ask-thinking-dot"></div>'
-                    '<div class="ask-thinking-dot"></div>'
-                    '<span class="ask-thinking-text">Thinking…</span>'
-                    '</div>',
-                    unsafe_allow_html=True,
-                )
+        progress = render_thinking(
+            thinking, trimmed,
+            "Researching… (a team of agents, usually 1–3 minutes)" if deep else "Thinking…",
+            research=deep,
+        )
 
         # Pre-query scroll: bring the freshly rendered thinking card
         # into view BEFORE the AI roundtrip blocks the script. Without
@@ -1020,12 +1152,42 @@ def render_ask_tab(
             height=0,
         )
 
-        outcome = _run_query(
-            trimmed, ai_client, db_url_readonly, db_url,
-            last_ticker=st.session_state.ask_last_ticker,
-            recent_turns=tuple(st.session_state.ask_recent_turns),
-            session_id=st.session_state.get("_session_id"),
-        )
+        outcome: dict | None = None
+        if not deep:
+            outcome = _run_query(
+                trimmed, ai_client, db_url_readonly, db_url,
+                last_ticker=st.session_state.ask_last_ticker,
+                recent_turns=tuple(st.session_state.ask_recent_turns),
+                session_id=st.session_state.get("_session_id"),
+                research_mode=research is not None,
+            )
+            if outcome.get("kind") == "research":
+                deep = True
+                progress = render_thinking(
+                    thinking, trimmed,
+                    "Researching… (a team of agents, usually 1–3 minutes)",
+                    research=True,
+                )
+            elif ai_client.local or research is not None:
+                outcome["model_label"] = ai_client.label
+        if deep:
+            # A replay is free and calls nothing, so it skips the limits and
+            # the question log, and never becomes a session to resume live.
+            limit_msg = None if (count_everyday or replaying) else _check_limits()
+            if limit_msg is not None:
+                outcome = {"ok": False, "kind": "limit", "msg": limit_msg}
+            else:
+                result = run_with_progress(
+                    trimmed, research, progress,
+                    resume=None if replaying else st.session_state.ask_research_session,
+                )
+                if not replaying:
+                    log_research(
+                        db_url, trimmed, result, st.session_state.get("_session_id"),
+                    )
+                    if result.session_id:
+                        st.session_state.ask_research_session = result.session_id
+                outcome = outcome_for(result)
         thinking.empty()
         st.session_state.ask_history.append(
             {"question": trimmed, "outcome": outcome}
@@ -1034,7 +1196,10 @@ def render_ask_tab(
         # query unambiguously narrowed to a single ticker. Multi-stock,
         # sector, and index queries clear it so a follow-up doesn't
         # silently pin to a stale stock.
-        if outcome.get("ok") and outcome.get("sql"):
+        if outcome.get("via") == "research":
+            syms = outcome["research"].symbols
+            st.session_state.ask_last_ticker = syms[0] if len(syms) == 1 else None
+        elif outcome.get("ok") and outcome.get("sql"):
             ticker = extract_single_ticker(outcome["sql"])
             st.session_state.ask_last_ticker = ticker
 
@@ -1052,6 +1217,9 @@ def render_ask_tab(
                     list(r.columns), list(r.rows),
                 )
             summary = (outcome.get("narrative") or "").strip()
+            if outcome.get("via") == "research":
+                top_symbols = tuple(outcome["research"].symbols[:10])
+                summary = _first_sentences(outcome["research"].answer)
             turn = ConversationTurn(
                 question=trimmed,
                 top_symbols=top_symbols,
@@ -1150,6 +1318,16 @@ def render_ask_tab(
 
 
 
+def _first_sentences(text: str, limit: int = 240) -> str:
+    """A short plain summary of a research answer for the conversation memory."""
+    plain = " ".join(
+        line.strip() for line in (text or "").splitlines()
+        if line.strip() and not line.lstrip().startswith(("**Sources", "- [", "["))
+    )
+    plain = plain.replace("**", "").replace("_Not fact-checked._", "").strip()
+    return plain if len(plain) <= limit else plain[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
 def _render_history_entry(
     entry: dict, idx: int, db_url: str = "", latest: bool = False,
 ) -> None:
@@ -1167,6 +1345,11 @@ def _render_history_entry(
     Implementation details (queries, SQL, "AI-SQL", template names) are not
     exposed to end users.
     """
+    if entry["outcome"].get("via") == "research":
+        render_research_entry(
+            entry, idx, db_url=db_url, latest=latest, open_stock=_open_in_stock_detail,
+        )
+        return
     with st.container(border=True):
         st.markdown(f"**Q:** {entry['question']}")
         outcome = entry["outcome"]
@@ -1216,6 +1399,8 @@ def _render_history_entry(
             meta_parts = [f"{r.row_count} rows", f"{r.duration_ms} ms"]
             if r.truncated:
                 meta_parts.append("truncated to 1000")
+            if outcome.get("model_label"):
+                meta_parts.append(outcome["model_label"])
             if _DEVELOPER_MODE:
                 tokens = outcome.get("tokens") or {}
                 if tokens.get("cache_read", 0) > 0:
@@ -1245,6 +1430,14 @@ def _render_history_entry(
                     f"AI couldn't answer this from the available data. "
                     f"{outcome['msg']}"
                 )
+                if outcome.get("can_research") and latest:
+                    st.button(
+                        "Ask the research team instead",
+                        key=f"ask_research_{idx}", icon=":material/travel_explore:",
+                        on_click=_ask_research, args=(entry["question"],),
+                    )
+            elif kind == "limit":
+                st.warning(outcome["msg"])
             elif kind == "unsafe":
                 st.error(
                     "Could not generate a safe AI response. Please rephrase "
@@ -1270,6 +1463,9 @@ def _render_history_entry(
                             st.code(outcome["sql"], language="sql")
                     st.caption(f"Detail: {outcome['msg']}")
             elif kind in ("generation", "ai_error"):
+                if "Ollama" in (outcome.get("msg") or ""):  # local server down or not started
+                    st.error(outcome["msg"].removeprefix("router: "))
+                    return
                 st.error(
                     "Could not generate an AI response. "
                     "Please try rephrasing your question."

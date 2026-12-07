@@ -93,12 +93,34 @@ _UNANSWERABLE = re.compile(
 )
 
 
-def parse_response(text: str) -> tuple[str, tuple[str, ...]]:
+# Research mode (local only) answers "why" questions, so only advice and
+# forecasts stay out of the follow-ups there.
+_ADVICE = re.compile(
+    r"\bforecast|\bpredict|\bshould i\b|\bbuy\b|\bsell\b", re.IGNORECASE,
+)
+
+# Added to the USER message in research mode; the system prompt is unchanged.
+RESEARCH_FOLLOWUP_HINT = """\
+<research_mode>
+A research team can now answer "why" questions with web sources, so the rule
+against "why" follow-ups does not apply here: make the first follow-up a short
+"why" question about the most notable move in this result, naming the ticker
+or sector and when (e.g. "Why did NVDA fall 7.8% on Dec 4?"). The other
+follow-ups follow the usual rules.
+</research_mode>
+"""
+
+
+def parse_response(
+    text: str, *, allow_why: bool = False,
+) -> tuple[str, tuple[str, ...]]:
     """
     Split the model output into (answer, follow-up questions). Tolerates a
     missing <answer> tag (whole text is the answer) and a truncated
     <followups> block. Follow-ups are de-duplicated and capped at 3.
+    allow_why (research mode) keeps "why" follow-ups; advice is always dropped.
     """
+    blocked = _ADVICE if allow_why else _UNANSWERABLE
     text = (text or "").strip()
     m = _ANSWER_RE.search(text)
     if m:
@@ -114,7 +136,7 @@ def parse_response(text: str) -> tuple[str, tuple[str, ...]]:
             q = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"')
             if (
                 8 <= len(q) <= 90
-                and not _UNANSWERABLE.search(q)
+                and not blocked.search(q)
                 and q.lower() not in {f.lower() for f in followups}
             ):
                 followups.append(q)
@@ -209,6 +231,7 @@ def _key(
     *,
     last_ticker: str | None = None,
     transcript_hash: str = "",
+    research: bool = False,
 ) -> str:
     h = hashlib.sha1()
     # PROMPT_VERSION invalidates stale cached narratives whenever the
@@ -227,6 +250,8 @@ def _key(
     # gigantic tables — first 50 rows are enough to discriminate.
     for row in rows[:50]:
         h.update(repr(row).encode())
+    if research:
+        h.update(b"|research")
     return h.hexdigest()
 
 
@@ -238,6 +263,7 @@ def summarize(
     *,
     last_ticker: str | None = None,
     recent_turns: tuple | list | None = None,
+    research: bool = False,
 ) -> tuple[str, dict, tuple[str, ...]] | None:
     """
     Return (narrative, token_usage_dict, follow_up_questions) or None on
@@ -263,7 +289,10 @@ def summarize(
         return ("No rows matched.", {"input": 0, "output": 0, "cached": True}, ())
 
     t_hash = _hash_turns(recent_turns)
-    key = _key(question, cols, row_list, last_ticker=last_ticker, transcript_hash=t_hash)
+    key = _key(
+        question, cols, row_list,
+        last_ticker=last_ticker, transcript_hash=t_hash, research=research,
+    )
     cached = _NARRATE_CACHE.get(key)
     if cached is not None:
         text, followups = cached
@@ -275,7 +304,8 @@ def summarize(
         if last_ticker else ""
     )
     user_payload = (
-        (transcript + "\n" if transcript else "")
+        (RESEARCH_FOLLOWUP_HINT + "\n" if research else "")
+        + (transcript + "\n" if transcript else "")
         + f"{context_line}Question: {question}\n\n"
         + f"Result data:\n{_serialise(cols, row_list)}"
     )
@@ -291,7 +321,7 @@ def summarize(
     except AIClientError:
         return None
 
-    text, followups = parse_response(resp.text)
+    text, followups = parse_response(resp.text, allow_why=research)
     if not text:
         return None
 

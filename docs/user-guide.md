@@ -22,13 +22,9 @@ it through an interactive Streamlit dashboard.
 
 ## Dashboard
 
-Start the dashboard with:
-
-```bash
-streamlit run src/dashboard/app.py
-```
-
-It opens at `http://localhost:8501`.
+Start the dashboard with `./start.sh` from the project folder (see
+[Start it on your computer](../readme.md#start-it-on-your-computer)). It
+opens at `http://localhost:8501`.
 
 ---
 

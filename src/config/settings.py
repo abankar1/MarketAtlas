@@ -26,9 +26,28 @@ Optional fields:
                         by the Ask tab to execute AI-generated SQL
     marketaux_token     Marketaux API key for the per-symbol news feed
 
+Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
+    local_model         Ollama model for the everyday Ask AI steps, e.g.
+                        "qwen3.8:27b". When set, routing, SQL writing and
+                        the one-line answers run locally, with no Claude calls.
+    local_model_url     Ollama server (default "http://localhost:11434")
+    research_agents     true turns on research mode: "why" questions go to
+                        a team of Claude agents with web search (needs
+                        requirements-research.txt installed)
+    research_model      Claude model for the lead research agent
+                        (default "claude-sonnet-5-5")
+    research_budget_usd Spend cap per research question (default 1.5)
+    research_record     true saves every live research run as a cassette in
+                        tests/cassettes/research, so it can be replayed
+    research_replay     true answers research questions from those cassettes
+                        instead of calling Claude (free; a question with no
+                        recording says so)
+
 Environment variable names (uppercase of each field):
     DB_URL, MARKETDATA_TOKEN, DAYS, API_SLEEP_SECONDS,
-    ANTHROPIC_API_KEY, ANTHROPIC_MODEL, DB_URL_READONLY, MARKETAUX_TOKEN
+    ANTHROPIC_API_KEY, ANTHROPIC_MODEL, DB_URL_READONLY, MARKETAUX_TOKEN,
+    LOCAL_MODEL, LOCAL_MODEL_URL, RESEARCH_AGENTS, RESEARCH_MODEL,
+    RESEARCH_BUDGET_USD, RESEARCH_RECORD, RESEARCH_REPLAY
 
 Usage:
     from src.config.settings import load_settings
@@ -55,7 +74,29 @@ _FIELDS: tuple[str, ...] = (
     "anthropic_model",
     "db_url_readonly",
     "marketaux_token",
+    "local_model",
+    "local_model_url",
+    "research_agents",
+    "research_model",
+    "research_budget_usd",
+    "research_record",
+    "research_replay",
 )
+
+DEFAULT_LOCAL_MODEL_URL = "http://localhost:11434"
+DEFAULT_RESEARCH_MODEL = "claude-sonnet-5-5"
+DEFAULT_RESEARCH_BUDGET_USD = 1.5
+DEFAULT_LOCAL_MODEL = "qwen3.8:27b"
+
+# Launch modes, picked by start.sh and passed in MARKET_ATLAS_MODE. Each one
+# overrides only the local-only keys below; everything else comes from the
+# config as usual. Unset (the deployed app, GitHub Actions) changes nothing.
+LAUNCH_MODES: dict[str, str] = {
+    "recorded": "Recorded research runs: \"why\" questions replay saved answers (free)",
+    "live": "Live research team: \"why\" questions run the agents (billed)",
+    "local": "Local model only: everyday questions on Ollama, no research team",
+    "standard": "Standard: as deployed, everyday questions on Claude, no research team",
+}
 
 
 @dataclass(frozen=True)
@@ -68,6 +109,20 @@ class Settings:
     anthropic_model: str = "claude-haiku-4-5"  # Claude model id used by the Ask tab (Haiku — fastest/cheapest tier)
     db_url_readonly: str = ""             # Readonly role for AI-generated SQL
     marketaux_token: str = ""             # News tab headlines
+    local_model: str = ""                 # Ollama model for everyday Ask AI steps
+    local_model_url: str = DEFAULT_LOCAL_MODEL_URL
+    research_agents: bool = False         # "why" questions → Claude research team
+    research_model: str = DEFAULT_RESEARCH_MODEL   # lead research agent
+    research_budget_usd: float = DEFAULT_RESEARCH_BUDGET_USD
+    research_record: bool = False         # save live research runs as cassettes
+    research_replay: bool = False         # answer research from cassettes, no Claude
+
+
+def _as_bool(value) -> bool:
+    """JSON/TOML give a bool; env vars give a string like "true" or "1"."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
 
 
 def _load_from_streamlit_secrets() -> dict | None:
@@ -138,12 +193,52 @@ def _load_from_file() -> dict:
         raise RuntimeError(f"Invalid JSON in {CONFIG_FILE}: {e}") from e
 
 
+def apply_launch_mode(cfg: dict, mode: str | None) -> dict:
+    """
+    Return `cfg` with the local-only keys set for a start.sh launch mode.
+
+        recorded  research team on, answered from the recorded runs
+        live      research team on, live runs (billed)
+        local     everyday questions on the local model, no research team
+        standard  as deployed: no local model, no research team
+
+    The local model stays as configured in recorded and live mode; local mode
+    falls back to DEFAULT_LOCAL_MODEL when none is configured. An empty mode
+    returns `cfg` unchanged.
+    """
+    mode = (mode or "").strip().lower()
+    if not mode:
+        return cfg
+    if mode not in LAUNCH_MODES:
+        raise RuntimeError(
+            f"Unknown MARKET_ATLAS_MODE {mode!r}; use one of: {', '.join(LAUNCH_MODES)}"
+        )
+    cfg = dict(cfg)
+    if mode == "recorded":
+        cfg.update(research_agents=True, research_replay=True, research_record=False)
+    elif mode == "live":
+        cfg.update(research_agents=True, research_replay=False)
+    elif mode == "local":
+        cfg.update(
+            local_model=cfg.get("local_model") or DEFAULT_LOCAL_MODEL,
+            research_agents=False, research_replay=False, research_record=False,
+        )
+    else:  # standard
+        cfg.update(
+            local_model="", research_agents=False,
+            research_replay=False, research_record=False,
+        )
+    return cfg
+
+
 def load_settings() -> Settings:
     """
     Load Settings from the first available source: Streamlit secrets, then
-    environment variables, then the local JSON file.
+    environment variables, then the local JSON file. A launch mode in
+    MARKET_ATLAS_MODE (set by start.sh) then overrides the local-only keys.
     """
     cfg = _load_from_streamlit_secrets() or _load_from_env() or _load_from_file()
+    cfg = apply_launch_mode(cfg, os.environ.get("MARKET_ATLAS_MODE"))
 
     try:
         return Settings(
@@ -155,6 +250,15 @@ def load_settings() -> Settings:
             anthropic_model=cfg.get("anthropic_model", "") or "claude-haiku-4-5",
             db_url_readonly=cfg.get("db_url_readonly", "") or "",
             marketaux_token=cfg.get("marketaux_token", "") or "",
+            local_model=cfg.get("local_model", "") or "",
+            local_model_url=cfg.get("local_model_url", "") or DEFAULT_LOCAL_MODEL_URL,
+            research_agents=_as_bool(cfg.get("research_agents", False)),
+            research_model=cfg.get("research_model", "") or DEFAULT_RESEARCH_MODEL,
+            research_budget_usd=float(
+                cfg.get("research_budget_usd", "") or DEFAULT_RESEARCH_BUDGET_USD
+            ),
+            research_record=_as_bool(cfg.get("research_record", False)),
+            research_replay=_as_bool(cfg.get("research_replay", False)),
         )
     except KeyError as e:
         raise RuntimeError(f"Missing required config key: {e}") from e
