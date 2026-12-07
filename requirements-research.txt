@@ -1,4 +1,4 @@
-# Local research mode only (Ask AI "why" questions answered by a team of
-# Claude agents). The deployed app doesn't install this.
+# Research mode packages. claude-agent-sdk is now in requirements.txt too,
+# so this file only keeps start.sh's install step working unchanged.
 -r requirements.txt
 claude-agent-sdk>=0.2.190,<0.3

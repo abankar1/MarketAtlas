@@ -37,6 +37,8 @@ Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
     research_model      Claude model for the lead research agent
                         (default "claude-sonnet-5-5")
     research_budget_usd Spend cap per research question (default 1.5)
+    research_daily_limit  Live research questions per server per day
+                        (default 10); replays of recorded runs don't count
     research_record     true saves every live research run as a cassette in
                         tests/cassettes/research, so it can be replayed
     research_replay     true answers research questions from those cassettes
@@ -79,6 +81,7 @@ _FIELDS: tuple[str, ...] = (
     "research_agents",
     "research_model",
     "research_budget_usd",
+    "research_daily_limit",
     "research_record",
     "research_replay",
 )
@@ -86,6 +89,7 @@ _FIELDS: tuple[str, ...] = (
 DEFAULT_LOCAL_MODEL_URL = "http://localhost:11434"
 DEFAULT_RESEARCH_MODEL = "claude-sonnet-5-5"
 DEFAULT_RESEARCH_BUDGET_USD = 1.5
+DEFAULT_RESEARCH_DAILY_LIMIT = 10
 DEFAULT_LOCAL_MODEL = "qwen3.8:27b"
 
 # Launch modes, picked by start.sh and passed in MARKET_ATLAS_MODE. Each one
@@ -114,6 +118,7 @@ class Settings:
     research_agents: bool = False         # "why" questions → Claude research team
     research_model: str = DEFAULT_RESEARCH_MODEL   # lead research agent
     research_budget_usd: float = DEFAULT_RESEARCH_BUDGET_USD
+    research_daily_limit: int = DEFAULT_RESEARCH_DAILY_LIMIT
     research_record: bool = False         # save live research runs as cassettes
     research_replay: bool = False         # answer research from cassettes, no Claude
 
@@ -256,6 +261,9 @@ def load_settings() -> Settings:
             research_model=cfg.get("research_model", "") or DEFAULT_RESEARCH_MODEL,
             research_budget_usd=float(
                 cfg.get("research_budget_usd", "") or DEFAULT_RESEARCH_BUDGET_USD
+            ),
+            research_daily_limit=int(
+                cfg.get("research_daily_limit", "") or DEFAULT_RESEARCH_DAILY_LIMIT
             ),
             research_record=_as_bool(cfg.get("research_record", False)),
             research_replay=_as_bool(cfg.get("research_replay", False)),
