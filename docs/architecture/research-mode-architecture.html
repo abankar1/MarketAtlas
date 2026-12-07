@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<!--
+  MarketAtlas Ask AI: local research mode, system design (16x9).
+  Source for research-mode-architecture-16x9.png. Rebuild with:
+    python docs/architecture/render.py
+  Figures are as of the Dec 4, 2026 close; update them with the data.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MarketAtlas Ask AI: local research mode</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@600;700&display=block" rel="stylesheet">
+<style>
+  :root {
+    --ink: #16181d; --soft: #5c6068; --rule: #d9dbdf;
+    --blue: #2b5a8c; --red: #b0393b; --page: #fff;
+    --mono: "IBM Plex Mono", Menlo, monospace;
+    --sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+    --serif: "IBM Plex Serif", Georgia, serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; background: var(--page); }
+  body { font-family: var(--sans); color: var(--ink); padding: 18px; }
+  .frame { border: 2px solid var(--ink); width: 100%; height: 100%; padding: 26px 40px 0; position: relative; }
+
+  header { display: flex; justify-content: space-between; align-items: flex-end;
+           border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
+  h1 { font-family: var(--serif); font-weight: 700; font-size: 29px; letter-spacing: -0.2px; }
+  .sub { font-family: var(--serif); font-weight: 600; font-size: 18px; color: #3d5470; margin-top: 3px; }
+  .sub b { color: var(--ink); }
+  .tag { font-family: var(--mono); font-size: 11.5px; letter-spacing: 2.6px; color: var(--soft); }
+
+  .layer { display: grid; grid-template-columns: 170px 1600px; column-gap: 34px;
+           border-bottom: 1px solid var(--rule); padding: 11px 0 10px; }
+  .layer:last-of-type { border-bottom: none; }
+  .label { font-family: var(--mono); font-size: 12.5px; line-height: 1.45; }
+  .label .name { letter-spacing: 2px; display: block; margin-bottom: 6px; }
+  .label .note { color: var(--ink); }
+
+  .box { border: 2px solid var(--ink); padding: 9px 13px; background: #fff; }
+  .box.lm { border-color: var(--blue); }
+  .box.guard { border-color: var(--red); }
+  .box.data { border: 1.5px dashed #8a8d93; }
+  .box.data.red { border-color: var(--red); }
+  .kicker { font-size: 10.5px; letter-spacing: 0.4px; text-transform: uppercase; color: var(--soft); margin-bottom: 3px; }
+  .title { font-size: 14.5px; font-weight: 600; margin-bottom: 3px; }
+  .lm .title.c, .guard .title.c { text-align: center; }
+  .lm > .title { color: var(--blue); }
+  .guard > .title { color: var(--red); }
+  .body { font-size: 11.6px; line-height: 1.42; color: var(--soft); }
+  .center { text-align: center; }
+  .code { font-family: var(--mono); font-size: 12.6px; color: var(--ink); line-height: 1.5; }
+  .code small { display: block; font-family: var(--sans); font-size: 11px; color: var(--soft); line-height: 1.35; margin-bottom: 4px; }
+
+  .row { display: flex; align-items: center; }
+  .arrow { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; }
+  .arrow svg { display: block; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 385px); column-gap: 20px; }
+  .grid5 { display: grid; grid-template-columns: repeat(5, 304px); column-gap: 20px; }
+  .caption { font-size: 11.6px; color: var(--soft); margin-top: 7px; }
+  .caption b { color: var(--ink); font-weight: 600; }
+
+  .delivery-head { font-family: var(--mono); font-size: 12.5px; letter-spacing: 2px; line-height: 1.45; margin-bottom: 7px; }
+  .delivery-head span { letter-spacing: 0; display: block; }
+  .flow { font-family: var(--mono); font-size: 12.6px; display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+
+  .legend { position: absolute; left: 40px; right: 40px; bottom: 0; height: 38px; border-top: 1px solid var(--rule);
+            display: flex; align-items: center; gap: 30px; font-family: var(--mono); font-size: 12px; }
+  .legend i { display: inline-block; width: 26px; height: 13px; margin-right: 9px; vertical-align: -2px; border: 2px solid var(--ink); }
+  .legend i.lm { border-color: var(--blue); }
+  .legend i.guard { border-color: var(--red); }
+  .legend i.data { border: 1.5px dashed #8a8d93; }
+</style>
+</head>
+<body>
+<div class="frame">
+
+<header>
+  <div>
+    <h1>MarketAtlas Ask AI, local research mode</h1>
+    <div class="sub">A local model for <b>everyday questions</b>, an agent team to find <b>why things moved</b></div>
+  </div>
+  <div class="tag">MARKETATLAS / ASK AI / SYSTEM DESIGN</div>
+</header>
+
+<!-- ============================ AGENT LAYER ============================ -->
+<section class="layer">
+  <div class="label"><span class="name">AGENT LAYER</span>
+    <span class="note">4 agent roles<br>6 at most per<br>question</span></div>
+  <div>
+    <div class="row">
+      <div class="box center" style="width:170px; padding:14px 10px">
+        <div style="font-size:14.5px">question</div><div class="body">Ask AI tab</div>
+      </div>
+      <div class="arrow" style="width:44px"><svg width="34" height="12"><line x1="0" y1="6" x2="27" y2="6" stroke="#16181d" stroke-width="2"/><path d="M26 1 L34 6 L26 11 Z" fill="#16181d"/></svg></div>
+      <div class="box guard" style="width:340px">
+        <div class="title c">research gate</div>
+        <div class="body center">deterministic first: a "why / what drove" pattern, the<br>Deep research toggle or the "ask the team" button;<br>else the local router may flag it as needing research</div>
+      </div>
+      <div class="arrow" style="width:44px"><svg width="34" height="12"><line x1="0" y1="6" x2="27" y2="6" stroke="#16181d" stroke-width="2"/><path d="M26 1 L34 6 L26 11 Z" fill="#16181d"/></svg></div>
+      <div class="box lm" style="width:520px">
+        <div class="title c">lead research agent</div>
+        <div class="body center">CLAUDE SONNET 5.5 · Agent SDK, 20 turns · gets the numbers first,<br>briefs researchers with exact dates, drafts, runs the fact-checker<br>once and fixes what it flags. Never writes a number a tool didn't give</div>
+      </div>
+      <div class="arrow" style="width:44px"><svg width="40" height="64"><path d="M0 32 C 18 32, 16 9, 32 9" fill="none" stroke="#16181d" stroke-width="2"/><path d="M30 4 L38 9 L30 14 Z" fill="#16181d"/><path d="M0 32 C 18 32, 16 55, 32 55" fill="none" stroke="#16181d" stroke-width="2"/><path d="M30 50 L38 55 L30 60 Z" fill="#16181d"/></svg></div>
+      <div style="width:438px; display:flex; flex-direction:column; gap:10px">
+        <div class="box" style="padding:7px 13px">
+          <div style="font-size:13.5px">answer shown</div>
+          <div class="body">what happened · why, each reason strong / moderate / weak · market-wide or stock-specific · linked sources</div>
+        </div>
+        <div class="box guard" style="padding:7px 13px">
+          <div style="font-size:13.5px; color:var(--red)">stopped early</div>
+          <div class="body">budget ($1.50) or turn limit: the last draft is kept, marked <i>not fact-checked</i></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- delegation strip -->
+    <svg width="1600" height="64" style="display:block">
+      <line x1="858" y1="0" x2="858" y2="44" stroke="#16181d" stroke-width="2"/>
+      <line x1="192" y1="44" x2="1003" y2="44" stroke="#16181d" stroke-width="2"/>
+      <g fill="#16181d">
+        <line x1="192" y1="44" x2="192" y2="56" stroke="#16181d" stroke-width="2"/><path d="M187 55 L192 63 L197 55 Z"/>
+        <line x1="597" y1="44" x2="597" y2="56" stroke="#16181d" stroke-width="2"/><path d="M592 55 L597 63 L602 55 Z"/>
+        <line x1="1003" y1="44" x2="1003" y2="56" stroke="#16181d" stroke-width="2"/><path d="M998 55 L1003 63 L1008 55 Z"/>
+      </g>
+      <rect x="236" y="3" width="296" height="27" fill="none" stroke="#b0393b" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <text x="384" y="21" text-anchor="middle" font-family="IBM Plex Sans, Helvetica" font-size="12" fill="#b0393b">everyday question → local path below, $0</text>
+      <rect x="874" y="3" width="372" height="27" fill="none" stroke="#b0393b" stroke-width="2"/>
+      <text x="1060" y="21" text-anchor="middle" font-family="IBM Plex Sans, Helvetica" font-size="12" fill="#b0393b">run cap hook: 4 researchers + 1 run kept for the fact-checker</text>
+      <text x="1262" y="40" font-family="IBM Plex Sans, Helvetica" font-size="12" fill="#5c6068">sends researchers in parallel, reads only their reports</text>
+    </svg>
+
+    <div class="grid4">
+      <div class="box lm">
+        <div class="kicker">AGENT 2 · SONNET 5.5 · ONE PER STOCK</div>
+        <div class="title">company-researcher</div>
+        <div class="body">Earnings, guidance, analyst actions, product and legal news published between the two closes the lead names. 12 turns</div>
+      </div>
+      <div class="box lm">
+        <div class="kicker">AGENT 3 · SONNET 5.5 · ZERO OR ONE</div>
+        <div class="title">macro-researcher</div>
+        <div class="body">Sent only when market_context says the move was broad: economic data, the Fed, yields, oil, sector-wide news. 12 turns</div>
+      </div>
+      <div class="box lm">
+        <div class="kicker">AGENT 4 · SONNET 5.5 · EXACTLY ONE</div>
+        <div class="title">fact-checker</div>
+        <div class="body">Re-opens every cited page, checks its date against the move and every figure against the database. 8 turns</div>
+      </div>
+      <div class="box data">
+        <div class="kicker">WHY A TEAM, NOT ONE AGENT</div>
+        <div class="body">Each researcher searches and reads in its own context, so pages of search results never crowd the lead's. A one-stock, stock-specific move uses 3 agents. Five stocks hit the cap at 6, with researchers covering two stocks each; 4 run at once, depth 1.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ TOOLS LAYER ============================ -->
+<section class="layer">
+  <div class="label"><span class="name">TOOLS LAYER</span>
+    <span class="note">4 market tools<br>every number<br>arrives here</span></div>
+  <div class="grid4">
+    <div class="box">
+      <div class="kicker">FROM THE LEAD</div>
+      <div class="code">daily_moves<small>close-to-close moves, ≤400 days, names both closes</small>market_context<small>breadth, sector and index averages, the stock's rank, volume vs 20 days</small></div>
+    </div>
+    <div class="box">
+      <div class="kicker">FROM THE LEAD, OPEN-ENDED</div>
+      <div class="code">query_market_data<small>any data question through the everyday chain below: 50 rows shown of up to 200</small><span style="font-family:var(--sans); font-weight:600; font-size:12.4px">Every call is recorded</span><small>the answer shows the rows and charts the team used, under "Numbers and headlines"</small></div>
+    </div>
+    <div class="box">
+      <div class="kicker">FROM THE RESEARCHERS</div>
+      <div class="code">company_headlines<small>Marketaux headlines between the previous close and that close (4pm New York)</small>WebSearch · WebFetch<small>Anthropic-hosted; every page read is logged</small></div>
+    </div>
+    <div class="box">
+      <div class="kicker">FROM THE FACT-CHECKER</div>
+      <div class="code">WebFetch<small>re-open what the draft cites</small>daily_moves · market_context<small>the same tools, so figures are checked against the source of truth</small></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ EVERYDAY PATH ============================ -->
+<section class="layer">
+  <div class="label"><span class="name">EVERYDAY<br>PATH</span>
+    <span class="note">local model,<br>no Claude calls</span></div>
+  <div>
+    <div class="row" style="align-items:stretch">
+      <div class="box lm" style="width:288px">
+        <div class="kicker">ROUTE · QWEN3.8:27B, LOCAL</div>
+        <div class="title" style="color:var(--blue)">intent router</div>
+        <div class="body">Picks a template and its parameters. Sees names and examples, never SQL</div>
+      </div>
+      <div class="arrow" style="width:40px"><svg width="32" height="12"><line x1="0" y1="6" x2="25" y2="6" stroke="#16181d" stroke-width="2"/><path d="M24 1 L32 6 L24 11 Z" fill="#16181d"/></svg></div>
+      <div class="box" style="width:288px">
+        <div class="kicker">TEMPLATE, OR SQL FALLBACK</div>
+        <div class="title">11 approved queries</div>
+        <div class="body">Parameters checked against allowlists and ranges; a miss goes to the local SQL writer</div>
+      </div>
+      <div class="arrow" style="width:40px"><svg width="32" height="12"><line x1="0" y1="6" x2="25" y2="6" stroke="#16181d" stroke-width="2"/><path d="M24 1 L32 6 L24 11 Z" fill="#16181d"/></svg></div>
+      <div class="box guard" style="width:288px">
+        <div class="kicker">VALIDATE · DETERMINISTIC</div>
+        <div class="title" style="color:var(--red)">sqlglot AST check</div>
+        <div class="body">SELECT only, anywhere in the tree; one statement; denied functions refused</div>
+      </div>
+      <div class="arrow" style="width:40px"><svg width="32" height="12"><line x1="0" y1="6" x2="25" y2="6" stroke="#16181d" stroke-width="2"/><path d="M24 1 L32 6 L24 11 Z" fill="#16181d"/></svg></div>
+      <div class="box guard" style="width:288px">
+        <div class="kicker">EXECUTE · DETERMINISTIC</div>
+        <div class="title" style="color:var(--red)">read-only role</div>
+        <div class="body">atlas_reader: SELECT grants only, READ ONLY transaction, 15 s statement timeout</div>
+      </div>
+      <div class="arrow" style="width:40px"><svg width="32" height="12"><line x1="0" y1="6" x2="25" y2="6" stroke="#16181d" stroke-width="2"/><path d="M24 1 L32 6 L24 11 Z" fill="#16181d"/></svg></div>
+      <div class="box lm" style="width:288px">
+        <div class="kicker">NARRATE · QWEN3.8:27B, LOCAL</div>
+        <div class="title" style="color:var(--blue)">one-line answer</div>
+        <div class="body">Answer from the rows, plus 2-3 follow-ups; a chart and the table sit under it</div>
+      </div>
+    </div>
+    <div class="caption"><b>The research team reuses this chain.</b> query_market_data runs the same route, validate and read-only steps, so an agent's open-ended data question gets the same guardrails as a visitor's.</div>
+  </div>
+</section>
+
+<!-- ============================ MEMORY + DELIVERY ============================ -->
+<section class="layer">
+  <div class="label"><span class="name">MEMORY LAYER</span>
+    <span class="note">kept per conversation,<br>logged per question</span></div>
+  <div class="row" style="align-items:stretch; gap:20px">
+    <div class="box data" style="width:385px">
+      <div class="kicker">SHORT TERM · PER CONVERSATION</div>
+      <div class="title">Last 3 turns, one research session</div>
+      <div class="body">Each turn's symbols and summary resolve "their names" or "what about volume". A research follow-up resumes the same Agent SDK session. Clear history drops both.</div>
+    </div>
+    <div class="box data" style="width:385px">
+      <div class="kicker">PROCESS-WIDE · 12 HOURS</div>
+      <div class="title">Decision caches, never results</div>
+      <div class="body">Route, SQL and narration keyed by prompt version, model and transcript; research keys apart. SQL always runs on current data.</div>
+    </div>
+    <div class="box data" style="width:385px">
+      <div class="kicker">LONG TERM · ON DISK</div>
+      <div class="title">Question log and cassettes</div>
+      <div class="body">nl_queries keeps each research run's trail (agents, reports, searches, pages, cost). Cassettes replay a recorded run for $0.</div>
+    </div>
+    <div style="width:385px">
+      <div class="delivery-head">DELIVERY<span>streamed, step by step</span></div>
+      <div class="box" style="padding:8px 13px">
+        <div class="flow">SDK stream <svg width="26" height="10"><line x1="0" y1="5" x2="19" y2="5" stroke="#16181d" stroke-width="2"/><path d="M18 1 L26 5 L18 9 Z" fill="#16181d"/></svg> events <svg width="26" height="10"><line x1="0" y1="5" x2="19" y2="5" stroke="#16181d" stroke-width="2"/><path d="M18 1 L26 5 L18 9 Z" fill="#16181d"/></svg> Streamlit</div>
+        <div class="body">Agent started, search, page read, tool called: one line each, live. The answer arrives with the data and trail folded under it.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ EXTERNAL DATA ============================ -->
+<section class="layer">
+  <div class="label"><span class="name">EXTERNAL DATA<br>SOURCES</span>
+    <span class="note">prices from the<br>database, reasons<br>from the web</span></div>
+  <div>
+    <div class="grid5">
+      <div class="box data">
+        <div class="title">Neon Postgres</div>
+        <div class="body">1,383,007 daily bars, 555 symbols<br>Feb 2016 to the Dec 4, 2026 close<br>S&amp;P 500 503 · NASDAQ-100 101 · Dow 30</div>
+      </div>
+      <div class="box data">
+        <div class="title">Marketstack</div>
+        <div class="body">End-of-day prices, loaded by the<br>GitHub Actions job Tue/Thu/Sat; never<br>called while a question is answered</div>
+      </div>
+      <div class="box data">
+        <div class="title">Marketaux</div>
+        <div class="body">Headlines with entity match, 3 per<br>request on the free plan; 4 requests<br>per question at most, cached 12 h</div>
+      </div>
+      <div class="box data">
+        <div class="title">The web</div>
+        <div class="body">Claude's web search and page fetch;<br>sources cited as links and re-opened<br>by the fact-checker</div>
+      </div>
+      <div class="box data">
+        <div class="title">Ollama, on this Mac</div>
+        <div class="body">qwen3.8:27b, 17.7 GB. If it is down<br>the tab says "Start Ollama"; it never<br>falls back to Claude</div>
+      </div>
+    </div>
+    <div class="caption">The web supplies reasons, never numbers: every price and percentage comes from a market tool. The deployed app runs none of this layer; with <span style="font-family:var(--mono)">research_agents</span> off, Ask AI behaves exactly as published.</div>
+  </div>
+</section>
+
+<div class="legend">
+  <span><i class="lm"></i>agent, language model</span>
+  <span><i class="guard"></i>guardrail, deterministic</span>
+  <span><i></i>agent or tool, deterministic</span>
+  <span><i class="data"></i>data, memory and retrieval</span>
+</div>
+
+</div>
+</body>
+</html>

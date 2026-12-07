@@ -24,9 +24,19 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+# The app's clock: "today", the time-range presets, the data-age note, the
+# Ask AI daily limit and log times all follow Pacific time, whatever the
+# server's own timezone is. Market close times stay in New York time.
+APP_TZ_NAME = "America/Los_Angeles"
+APP_TZ = ZoneInfo(APP_TZ_NAME)
+os.environ["TZ"] = APP_TZ_NAME
+if hasattr(time, "tzset"):
+    time.tzset()
 
 
 # Developer-only UI (cache stats + clear buttons in a sidebar) is gated
@@ -63,6 +73,69 @@ from src.db.repositories import log_usage_event  # noqa: E402
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
+
+def _truthy(value) -> bool:
+    """Config booleans arrive as bools (JSON/TOML) or strings (env vars)."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def _ask_ai_setup(cfg: dict, db_url_readonly: str):
+    """
+    (ai_client, research_config, problem) for the Ask AI tab.
+
+    With `local_model` set (local setup only), the everyday steps run on that
+    Ollama model and never fall back to Claude: if the server is down the tab
+    says so. With `research_agents` on, "why" questions go to the research
+    team (needs requirements-research.txt). `research_replay` answers them
+    from recorded runs instead (no Claude calls, no API key needed);
+    `research_record` saves each live run. Otherwise: Haiku, as deployed.
+    """
+    from src.ai.client import AIClient, check_local_model
+
+    api_key = (cfg.get("anthropic_api_key") or "").strip()
+    model = (cfg.get("anthropic_model") or "").strip() or "claude-haiku-4-5"
+    local_model = (cfg.get("local_model") or "").strip()
+    problem = None
+    ai_client = None
+    if local_model:
+        url = (cfg.get("local_model_url") or "").strip() or "http://localhost:11434"
+        ai_client = AIClient(model=local_model, base_url=url)
+        problem = check_local_model(url, local_model)
+    elif api_key:
+        try:
+            ai_client = AIClient(api_key=api_key, model=model)
+        except ValueError:
+            ai_client = None
+
+    research = None
+    replay = _truthy(cfg.get("research_replay"))
+    if _truthy(cfg.get("research_agents")) and ai_client and (replay or (api_key and db_url_readonly)):
+        from src.research.orchestrator import ResearchConfig, sdk_available
+
+        if sdk_available():
+            from src.research import cassettes
+
+            tapes = str(cassettes.DEFAULT_DIR)
+            research = ResearchConfig(
+                api_key="" if replay else api_key,
+                db_url_readonly="" if replay else db_url_readonly,
+                model=(cfg.get("research_model") or "").strip() or "claude-sonnet-5-5",
+                budget_usd=float(cfg.get("research_budget_usd") or 1.5),
+                marketaux_token=(cfg.get("marketaux_token") or "").strip(),
+                query_client=ai_client,
+                replay_dir=tapes if replay else None,
+                replay_speed=4.0,
+                record_dir=tapes if (_truthy(cfg.get("research_record")) and not replay) else None,
+            )
+        else:
+            problem = " ".join(filter(None, [problem, (
+                "Research mode is on, but the Claude Agent SDK isn't installed: "
+                "run `pip install -r requirements-research.txt` and restart."
+            )]))
+    return ai_client, research, problem
+
 
 def load_config() -> dict:
     """
@@ -233,7 +306,7 @@ def _preset_dates(
     "24H" starts at `prev_day` (the previous trading day's close) so the
     range spans exactly two closes; callers clamp date_to to the data.
     """
-    today = dt.date.today()
+    today = dt.datetime.now(APP_TZ).date()
     days_back = _DATE_PRESETS[key][0]
     if days_back == "prev":
         return prev_day or today - dt.timedelta(days=1), today
@@ -252,11 +325,11 @@ def _freshness_label(latest: dt.date, today: dt.date | None = None) -> str:
     """
     Data-age note for the header, e.g. "Prices as of Fri, Nov 6 close · 3 days ago".
 
-    `today` defaults to the current date in US/Eastern (the market's
-    timezone), so the age doesn't jump a day early on a UTC server.
+    `today` defaults to the current date in the app's timezone (Pacific),
+    so the age doesn't jump a day early on a UTC server.
     """
     if today is None:
-        today = dt.datetime.now(ZoneInfo("America/New_York")).date()
+        today = dt.datetime.now(APP_TZ).date()
     age = (today - latest).days
     if age <= 0:
         rel = "today"
@@ -511,8 +584,6 @@ def main() -> None:
     db_url = (cfg.get("db_url") or "").strip()
     marketaux_token = (cfg.get("marketaux_token") or "").strip()
     db_url_readonly = (cfg.get("db_url_readonly") or "").strip()
-    anthropic_api_key = (cfg.get("anthropic_api_key") or "").strip()
-    anthropic_model = (cfg.get("anthropic_model") or "").strip() or "claude-haiku-4-5"
 
     if not db_url:
         st.title("Market Atlas")
@@ -524,6 +595,9 @@ def main() -> None:
 
     # Persist a 'session_load' usage event once per browser session.
     # Best-effort: log_usage_event swallows errors and runs on a thread.
+    # start.sh's warm-up run (src/dashboard/warmup.py) isn't a visit.
+    if st.query_params.get("warmup"):
+        st.session_state["_app_load_persisted"] = True
     if not st.session_state.get("_app_load_persisted"):
         ua, is_mobile = _get_session_device()
         log_usage_event(
@@ -603,17 +677,13 @@ def main() -> None:
                 )
 
             if name == "Ask AI":
-                ai_client = None
-                if anthropic_api_key:
-                    from src.ai.client import AIClient
-                    try:
-                        ai_client = AIClient(api_key=anthropic_api_key, model=anthropic_model)
-                    except ValueError:
-                        ai_client = None
+                ai_client, research, problem = _ask_ai_setup(cfg, db_url_readonly)
                 render_ask_tab(
                     ai_client=ai_client,
                     db_url_readonly=db_url_readonly,
                     db_url=db_url,
+                    research=research,
+                    local_issue=problem,
                 )
                 continue
 

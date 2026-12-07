@@ -12,7 +12,6 @@ so browsing never spends the Marketaux daily quota by itself.
 """
 from __future__ import annotations
 
-import datetime as dt
 import html
 
 import pandas as pd
@@ -21,26 +20,8 @@ import streamlit as st
 from src.dashboard.data import get_day_news_cached
 from src.dashboard.news import render_article_card
 from src.marketdata.news_client import NewsClientError
-
-try:
-    from zoneinfo import ZoneInfo
-
-    _ET: dt.tzinfo = ZoneInfo("America/New_York")
-except Exception:  # no tz database: 4pm ET is 21:00 UTC in winter
-    _ET = dt.timezone(dt.timedelta(hours=-5))
-
-
-def close_time(day: dt.date) -> dt.datetime:
-    """4pm New York time on `day`, when the regular session closes."""
-    return dt.datetime.combine(day, dt.time(16, 0), tzinfo=_ET)
-
-
-def biggest_move(moves: pd.DataFrame) -> pd.Series | None:
-    """The row with the largest absolute change_pct, or None."""
-    m = moves.dropna(subset=["change_pct"])
-    if m.empty:
-        return None
-    return m.loc[m["change_pct"].abs().idxmax()]
+# Shared with the research tools; re-exported for existing imports.
+from src.marketdata.trading_days import biggest_move, close_time  # noqa: F401
 
 
 def day_label(row: pd.Series) -> str:

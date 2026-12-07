@@ -160,6 +160,7 @@ class RouteCacheEntry:
 
     `kind == "template"` → name + params populated.
     `kind == "miss"`     → no template matched; caller falls back to AI-SQL.
+    `kind == "research"` → research mode only: send to the research team.
     """
     kind: str
     name: str | None = None
@@ -178,6 +179,7 @@ def _key(
     last_ticker: str | None = None,
     *,
     transcript_hash: str = "",
+    mode: str = "",
 ) -> str:
     """
     Cache key. `last_ticker` and `transcript_hash` fold conversational
@@ -185,9 +187,12 @@ def _key(
     volume?" or "their names" caches separately depending on what the
     previous turns were — otherwise we'd serve the wrong cached SQL.
     PROMPT_VERSION invalidates stale entries when prompts change.
+    `mode` ("research" on a local research setup) prefixes the key, since
+    the router sees an extra hint there; the default key is unchanged.
     """
     ctx = (last_ticker or "").upper()
-    return f"{PROMPT_VERSION}::{model}::{ctx}::{transcript_hash}::{_normalise(question)}"
+    key = f"{PROMPT_VERSION}::{model}::{ctx}::{transcript_hash}::{_normalise(question)}"
+    return f"{mode}::{key}" if mode else key
 
 
 # Router decisions ----------------------------------------------------------
@@ -198,9 +203,12 @@ def lookup_route(
     last_ticker: str | None = None,
     *,
     transcript_hash: str = "",
+    mode: str = "",
 ) -> RouteCacheEntry | None:
     """Return the cached router decision for (question, model, last_ticker, transcript)."""
-    return _ROUTE_CACHE.get(_key(question, model, last_ticker, transcript_hash=transcript_hash))
+    return _ROUTE_CACHE.get(
+        _key(question, model, last_ticker, transcript_hash=transcript_hash, mode=mode)
+    )
 
 
 def store_route_template(
@@ -208,9 +216,10 @@ def store_route_template(
     last_ticker: str | None = None,
     *,
     transcript_hash: str = "",
+    mode: str = "",
 ) -> None:
     _ROUTE_CACHE.set(
-        _key(question, model, last_ticker, transcript_hash=transcript_hash),
+        _key(question, model, last_ticker, transcript_hash=transcript_hash, mode=mode),
         RouteCacheEntry(kind="template", name=template_name, params=dict(params)),
     )
 
@@ -219,10 +228,23 @@ def store_route_miss(
     question: str, model: str, last_ticker: str | None = None,
     *,
     transcript_hash: str = "",
+    mode: str = "",
 ) -> None:
     _ROUTE_CACHE.set(
-        _key(question, model, last_ticker, transcript_hash=transcript_hash),
+        _key(question, model, last_ticker, transcript_hash=transcript_hash, mode=mode),
         RouteCacheEntry(kind="miss"),
+    )
+
+
+def store_route_research(
+    question: str, model: str, last_ticker: str | None = None,
+    *,
+    transcript_hash: str = "",
+    mode: str = "research",
+) -> None:
+    _ROUTE_CACHE.set(
+        _key(question, model, last_ticker, transcript_hash=transcript_hash, mode=mode),
+        RouteCacheEntry(kind="research"),
     )
 
 

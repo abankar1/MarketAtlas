@@ -56,6 +56,10 @@ backups/
 # (AGENTS.md and docs/ are intentionally committed)
 .neon
 node_modules/
+# Neon CLI project config and its npm packages (local tooling, not the app)
+neon.ts
+package.json
+package-lock.json
 .env
 .env.local
 .env.*.local

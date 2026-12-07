@@ -6,5 +6,12 @@
   "api_sleep_seconds": 0.2,
   "anthropic_api_key": "YOUR_ANTHROPIC_API_KEY (required for the Ask tab; also used for AI sector classification)",
   "anthropic_model": "claude-haiku-4-5",
-  "marketaux_token": "YOUR_MARKETAUX_API_KEY (optional — used for News tab headlines)"
+  "marketaux_token": "YOUR_MARKETAUX_API_KEY (optional — used for News tab headlines)",
+  "local_model": "",
+  "local_model_url": "http://localhost:11434",
+  "research_agents": false,
+  "research_model": "claude-sonnet-5-5",
+  "research_budget_usd": 1.5,
+  "research_record": false,
+  "research_replay": false
 }

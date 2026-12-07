@@ -12,7 +12,8 @@ caching, and known behavioral constraints.
 **Purpose:** Track and visualize price performance of S&P 500, NASDAQ-100, and Dow 30 constituents; answer natural-language questions about historical price/volume.  
 **Stack:** Python 3.12 (cloud) / 3.14 (local), Streamlit, PostgreSQL (hosted on Neon), psycopg3, Plotly, Pandas, Marketstack API, Anthropic API.  
 **Hosting:** Streamlit Community Cloud serves the dashboard from the `release` branch; GitHub Actions runs the daily-update job (cron in `.github/workflows/daily-update.yml`) from `main`.  
-**Working directory:** repo root (all `python -m` commands run from here)
+**Working directory:** repo root (all `python -m` commands run from here)  
+**Local research mode (optional, off by default):** on the owner's machine, everyday Ask AI questions can run on a local Ollama model and "why" questions on a research team built with the Claude Agent SDK. The deployed app never turns it on. See *Local Research Mode* below.
 
 ---
 
@@ -31,17 +32,29 @@ repo root/
 │   │   └── repositories.py             # all SQL — upserts, fetches, OHLCV, nl_queries log, usage_events log
 │   ├── ai/
 │   │   ├── __init__.py
-│   │   ├── client.py                   # Anthropic Messages API wrapper (httpx)
+│   │   ├── client.py                   # Anthropic Messages API wrapper (httpx); base_url → local Ollama
+│   │   ├── local_server.py             # starts Ollama on first use, stops it on exit; model-on-disk check
 │   │   ├── query_templates.py          # pre-approved SQL templates + render() (Ask AI primary path)
 │   │   ├── intent_router.py            # Claude call: question → template name + params
 │   │   ├── nl_to_sql.py                # free-form NL → SQL fallback
 │   │   ├── narrate.py                  # 1-line answer + suggested follow-up questions for a SQL result
 │   │   ├── recap.py                    # daily market recap (facts in SQL, 2-3 AI sentences) → market_recaps
 │   │   ├── suggest_templates.py        # CLI: draft new templates from nl_queries, for human review
+│   │   ├── eval_router.py              # CLI: router accuracy + latency on a model (local by default)
 │   │   ├── memory.py                   # ConversationTurn + transcript helpers (multi-turn Ask AI memory)
 │   │   └── cache.py                    # process-wide LRU+TTL caches; PROMPT_VERSION invalidation
+│   ├── research/                       # local research mode only (needs requirements-research.txt)
+│   │   ├── __init__.py
+│   │   ├── tools.py                    # in-process MCP data tools on the readonly role + ResearchContext
+│   │   ├── agents.py                   # lead prompt + company / macro / fact-checker AgentDefinitions
+│   │   ├── orchestrator.py             # Agent SDK options, run-cap hook, run loop → ResearchResult; record/replay
+│   │   ├── cassettes.py                # recorded runs: SDK messages as tagged JSON, save/load
+│   │   ├── suite.py                    # CLI: FAANG + NVDA scenarios, --record (billed) / --replay (free), checks, REPORT.md
+│   │   └── smoke.py                    # CLI: one research question → trail, agent count, cost
 │   ├── marketdata/
-│   │   └── client.py                   # Marketstack REST client
+│   │   ├── client.py                   # Marketstack REST client
+│   │   ├── news_client.py              # Marketaux client (headlines + sentiment)
+│   │   └── trading_days.py             # close_time (4pm New York), biggest_move, utc_day_bounds
 │   ├── services/
 │   │   ├── constituent_sync.py         # live sync from Wikipedia constituent tables
 │   │   ├── daily_bar_importer.py       # incremental OHLCV importer
@@ -61,7 +74,9 @@ repo root/
 │   │   ├── news.py                     # News tab — Marketaux per-symbol headlines + sentiment
 │   │   ├── day_news.py                 # "Headlines that day": a day's move + headlines between two closes
 │   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
-│   │   └── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
+│   │   ├── ask_research.py             # research answers: live progress, logging, data + trail expanders
+│   │   ├── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
+│   │   └── warmup.py                   # start.sh: one headless run (websocket) before the browser opens
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
 │   ├── sync_constituents.py            # CLI: standalone constituent sync
 │   ├── fix_splits.py                   # CLI: one-off split repair (dry run by default)
@@ -69,7 +84,10 @@ repo root/
 ├── data/
 │   └── gics_sectors.json               # static {symbol: gics_sector} map (532 symbols)
 ├── docs/
-│   ├── user-guide.md                   # End-user dashboard guide
+│   ├── development.md                  # developer guide: config, data jobs, Ask AI, CLI, layout
+│   ├── research-mode.md                # research mode data flow, end to end (OKF frontmatter)
+│   ├── architecture/                   # system design diagram: HTML source, 16x9 PNG, render.py
+│   ├── user-guide.md                   # End-user dashboard guide (readme.md is the user-facing intro)
 │   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
 │   └── database-setup.md               # Table + read-only role SQL
 ├── tests/
@@ -82,7 +100,14 @@ repo root/
 │   ├── test_validate_sql.py            # SQL validator safety tests
 │   ├── test_ask_charts.py              # which answers get which chart
 │   ├── test_narrate_recap.py           # follow-up parsing + recap facts
-│   └── test_day_news.py                # headlines-that-day day pick + close times
+│   ├── test_day_news.py                # headlines-that-day day pick + close times
+│   ├── test_ai_client_local.py         # local (Ollama) vs Anthropic payloads, bare-JSON router fallback
+│   ├── test_research_tools.py          # research data tools: input checks, formatting, headline cap
+│   ├── test_research_caps.py           # agent-run cap hook, run isolation, result helpers
+│   ├── test_research_mode_ai.py        # router/narrate research hints, cache-key separation, why detector
+│   ├── test_research_cassettes.py      # record → replay matches, missing cassette fails, suite checks
+│   ├── test_launch_modes.py            # start.sh modes: MARKET_ATLAS_MODE overrides
+│   └── cassettes/research/             # recorded research runs (*.json) + REPORT.md
 ├── .github/workflows/
 │   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
 │   └── weekly-sectors.yml              # GHA cron: Sat 12:00 UTC, fills missing sectors from Wikipedia (no paid API)
@@ -90,8 +115,10 @@ repo root/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
 │   └── secrets.toml                    # git-ignored — real secrets if testing locally
+├── start.sh                            # the one way to start the dashboard locally (asks for a launch mode)
+├── requirements-research.txt           # + claude-agent-sdk, for local research mode only
 ├── AGENTS.md                           # this file
-└── readme.md                           # human-facing setup guide
+└── readme.md                           # user-facing intro + how to start (developer detail: docs/development.md)
 # scripts/ is gitignored — operator-only files (DB setup SQL with passwords,
 # migrations, backup helpers) live there but are not part of the published repo.
 ```
@@ -112,6 +139,19 @@ order** — the first source with a non-empty `db_url` wins:
 
 The same code therefore runs unchanged on Streamlit Cloud, in GHA, and locally.
 
+**Launch modes.** `start.sh` asks for a mode and exports it as
+`MARKET_ATLAS_MODE`; `load_settings()` then applies `apply_launch_mode()`,
+which overrides only the local-only keys for that run:
+
+| Mode | `research_agents` | `research_replay` | `local_model` |
+|------|-------------------|-------------------|---------------|
+| `recorded` (default) | on | on (`research_record` off) | as configured |
+| `live` | on | off | as configured |
+| `local` | off | off | as configured, else `DEFAULT_LOCAL_MODEL` |
+| `standard` | off | off | `""` (as deployed) |
+
+Unset (Streamlit Cloud, GHA) changes nothing; an unknown mode raises.
+
 ### Required + optional fields
 
 ```jsonc
@@ -123,7 +163,15 @@ The same code therefore runs unchanged on Streamlit Cloud, in GHA, and locally.
   "api_sleep_seconds": 0.2,
   "anthropic_api_key": "sk-ant-...",            // required for Ask AI + sector classifier
   "anthropic_model": "claude-haiku-4-5",
-  "marketaux_token": "..."                      // optional — News tab headlines
+  "marketaux_token": "...",                     // optional — News tab headlines
+  // Local research mode — set only in a local configuration.json
+  "local_model": "qwen3.8:27b",                 // everyday Ask AI steps on Ollama; "" = anthropic_model
+  "local_model_url": "http://localhost:11434",  // default
+  "research_agents": false,                     // true = "why" questions go to the research team
+  "research_model": "claude-sonnet-5-5",        // the lead agent; the specialists are always Sonnet 5.5
+  "research_budget_usd": 1.5,                   // hard spending cap per research question
+  "research_record": false,                     // true = save each live research run as a cassette
+  "research_replay": false                      // true = answer research questions from cassettes (no Claude calls)
 }
 ```
 
@@ -209,7 +257,7 @@ Audit log for the Ask AI tab. One row per natural-language question, success or 
 | ts                      | TIMESTAMPTZ | DEFAULT NOW()                               |
 | question                | TEXT        | Raw user input                              |
 | generated_sql           | TEXT        | Rendered template SQL or AI-generated SQL; NULL if generation failed |
-| status                  | TEXT        | success / unsafe_sql / timeout / cannot_answer / generation_error / execution_error / ai_error |
+| status                  | TEXT        | success / unsafe_sql / timeout / cannot_answer / generation_error / execution_error / ai_error; research rows also budget_exceeded / max_turns |
 | error_message           | TEXT        |                                             |
 | row_count               | INTEGER     |                                             |
 | duration_ms             | INTEGER     |                                             |
@@ -217,11 +265,11 @@ Audit log for the Ask AI tab. One row per natural-language question, success or 
 | output_tokens           | INTEGER     |                                             |
 | cache_read_tokens       | INTEGER     | Prompt cache hits                           |
 | cache_creation_tokens   | INTEGER     | Prompt cache writes                         |
-| path                    | TEXT        | `'template'` or `'ai_sql'` — which path served the question |
+| path                    | TEXT        | `'template'`, `'ai_sql'` or `'research'` (local research mode) — which path served the question |
 | template_name           | TEXT        | Matched template (e.g. `'sector_count_by_index'`); NULL on AI-SQL path |
-| template_params         | JSONB       | Bound parameter dict for replay; NULL on AI-SQL path |
+| template_params         | JSONB       | Bound parameter dict for replay; NULL on AI-SQL path. Research rows: `{cost_usd, agents, lead_model, fact_checked, searches, pages}` |
 | from_cache              | BOOLEAN     | TRUE if served from the in-process LLM cache (no API call) |
-| raw_response            | TEXT        | Raw model output (router JSON or `<sql>` block) for replay/debugging |
+| raw_response            | TEXT        | Raw model output (router JSON or `<sql>` block) for replay/debugging. Research rows: JSON trail (agents + reports, searches, pages, data-tool calls, session id) |
 
 Created by `scripts/create_nl_queries_table.sql` then extended by follow-up
 migration scripts. Indexed on `ts DESC`, `status`, `path`, `template_name`, and
@@ -335,7 +383,7 @@ The dashboard is split into one entry-point module and several supporting module
 
 | Module | Responsibility |
 |--------|---------------|
-| `app.py` | Page config, small global stylesheet, header, native `st.tabs` (only the open tab runs), filter row at the top of each tab (Heatmap sectors, index, time range, Custom dialog), lifecycle logging (`session_load` / `tab_change` → `usage_events`). Developer mode adds a cache sidebar. |
+| `app.py` | Page config, small global stylesheet, header, native `st.tabs` (only the open tab runs), filter row at the top of each tab (Heatmap sectors, index, time range, Custom dialog), lifecycle logging (`session_load` / `tab_change` → `usage_events`). Sets the process clock to `APP_TZ` (America/Los_Angeles), so "today", the range presets, the data-age note, the Ask AI daily limit and log times are Pacific; market close times stay in New York time. Developer mode adds a cache sidebar. |
 | `data.py` | `connect`, `build_universe_sql`, `fetch_treemap_data`, `fetch_available_date_bounds`, `fetch_index_overlap`, `get_treemap_data_cached`, `get_ohlcv_cached`, LRU cache helpers |
 | `charts.py` | `build_fig` (treemap), `build_detail_fig` (multi-panel candlestick), `build_compare_fig` (multi-symbol rebased) |
 | `indicators.py` | Pure-pandas indicator computations — no Streamlit or DB dependencies |
@@ -346,6 +394,7 @@ The dashboard is split into one entry-point module and several supporting module
 | `news.py` | `render_news_tab` — Marketaux per-symbol headlines + sentiment chips; `render_article_card` is shared with `day_news.py` |
 | `day_news.py` | `render_day_headlines(symbol, row, token)` — one day's close-to-close move plus up to 3 Marketaux headlines published between the previous close and that close (4pm New York), sorted by entity match. Worded as "headlines that day", never as a cause. `biggest_move(moves)` picks the default day. Used by Stock Detail and the Heatmap movers; headlines load only on a click |
 | `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → 1-line answer, chart (`ask_charts.py`) with the table folded under it, and on the newest answer "Open in Stock Detail" buttons + suggested follow-ups. Question limits: 20 per session per hour, 300 per server per day |
+| `ask_research.py` | Research answers (local research mode): `looks_like_why`, `render_thinking` (live progress lines), `run_with_progress`, `log_research` (`path='research'`), `render_research_entry` (answer, "Numbers and headlines the team used" and "Research trail" expanders, budget/turn-limit warnings) |
 | `ask_charts.py` | `build_answer_chart(df, hint)` — horizontal bars for rankings (green/red by sign for returns), lines for time series (one per symbol, up to 8), or None when a table says it better |
 
 ### Tab Navigation
@@ -409,6 +458,7 @@ containers); it applies the range once both dates are picked and calls
 | `_sector_options` | `(db_url, index_key) -> list[str]` | Sectors present in the selected universe, from the cached `fetch_index_overlap` |
 | `_custom_range_dialog` | `(min_day, end_max_day, current) -> None` | `@st.dialog` range calendar for **Custom**; writes `range_preset=None` + `custom_range` and reruns. `on_dismiss` puts the dropdown back on the active range |
 | `_on_tab_change` | `(db_url: str = "") -> None` | `st.tabs` on_change; logs `tab_change` to `usage_events` (fire-and-forget) |
+| `_ask_ai_setup` | `(cfg, db_url_readonly) -> (AIClient \| None, ResearchConfig \| None, str \| None)` | Ask AI client (local Ollama model when `local_model` is set, else `anthropic_model`), research config when `research_agents` is on, and any setup problem to show |
 | `main` | `() -> None` | Streamlit entry point. Generates `_session_id` (UUID) once per session. Logs `session_load` (with `to_tab='Heatmap'`) once per session, gated by `_app_load_persisted`. |
 
 ### `src/dashboard/data.py`
@@ -591,8 +641,19 @@ python -m src.ai.recap --dry-run        # print the latest-day recap without sto
 python -m src.ai.recap --force          # rewrite the stored recap
 python -m src.ai.suggest_templates      # draft templates from the question log → template_suggestions.md (git-ignored)
 
-# Dashboard
-streamlit run src/dashboard/app.py
+# Local research mode
+python -m src.ai.eval_router --research # router accuracy + latency on local_model (free); --claude uses anthropic_model (billed)
+python -m src.research.smoke "Why did NVDA fall last week?"   # one research run: trail, agents, cost (billed)
+python -m src.research.suite --list     # FAANG + NVDA scenarios: recorded or missing
+python -m src.research.suite --record   # record missing scenarios live (billed); --force --only NAME to redo one
+python -m src.research.suite --replay   # replay every cassette (free), check it, write tests/cassettes/research/REPORT.md
+
+# Dashboard: asks for a launch mode (Enter = recorded), creates .venv, installs
+# packages, checks Ollama and the model when a local model is in use (Ollama itself
+# starts on the first everyday question; src/ai/local_server.py), starts Streamlit headless,
+# warms it up (src/dashboard/warmup.py) and only then opens the browser
+./start.sh
+./start.sh --mode live --port 8502 --no-browser
 ```
 
 ---
@@ -626,6 +687,8 @@ Three module-level `TTLCache` instances (12h TTL, 200 entries each) — survive 
 All keys fold `PROMPT_VERSION` + `model_id` + `last_ticker` + `transcript_hash` + `normalised_question` so:
 - Different conversations don't collide on identical follow-ups (e.g. "their names" after different sets of symbols).
 - Bumping `PROMPT_VERSION` invalidates every stale entry on the next deploy. The history is documented inline in `cache.py`. Bumping is essentially the only way to flush after a prompt or template edit, and it costs one character.
+- In research mode the route key gets a `research::` prefix (kind `"research"` is a valid entry) and the narrate key adds `|research`, so research decisions never mix with the public app's entries. Without research mode the keys are unchanged.
+- The research `company_headlines` tool has its own 12h cache (`_HEADLINE_CACHE` in `src/research/tools.py`) keyed by (symbol, trading day).
 
 The dashboard's developer-only "Clear AI cache" button on the Ask AI tab calls `clear_all()` to wipe all three.
 
@@ -689,7 +752,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 19. **Hide Streamlit's "Ask Google" / "Ask ChatGPT" helper anchors.** Streamlit 1.31+ injects them next to `st.error` / `st.exception` widgets. They surface internal SQL/error text to third-party AI tools. Global CSS in `app.py` hides any anchor with `href*="google.com/search"`, `chatgpt.com/?q="`, or `chat.openai.com/?q="`. The native "Copy" button is preserved.
 
-20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway.
+20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway. The `?warmup=1` run from `start.sh` (`src/dashboard/warmup.py`) is not logged as a `session_load`.
 
 21. **`PROMPT_VERSION` history is the changelog for prompt-affecting edits.** Every time prompts in `nl_to_sql.py`, `narrate.py`, or templates in `query_templates.py` change in a way that affects model output, bump `PROMPT_VERSION` in `cache.py` and add a one-line history entry. This invalidates stale cached entries deterministically — no operator action needed.
 
@@ -699,18 +762,51 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
+25. **Research mode is local-only and off by default.** `local_model` and `research_agents` go only in a local `configuration.json`. `claude-agent-sdk` is in `requirements-research.txt`, not `requirements.txt`, and `src.research` is imported only when research mode is on, so Streamlit Cloud never installs or loads it. With both settings unset, Ask AI behaves exactly as deployed. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
+
+26. **Research hints never touch the cached system prompts.** The router's `RESEARCH_HINT` and narrate's `RESEARCH_FOLLOWUP_HINT` go at the start of the *user* message, so `SYSTEM_PROMPT` stays byte-identical, and no `PROMPT_VERSION` bump is needed. `parse_routing_response(allow_research=True)` is the only way to get `RoutingResearch`; `narrate.parse_response(allow_why=True)` lets "why" follow-ups through but still blocks advice.
+
+27. **The local client never sends the Anthropic key.** Any `base_url` other than Anthropic's puts `AIClient` in local mode, which:
+    - sends a placeholder key;
+    - sends the system prompt as plain text, without `cache_control`;
+    - turns thinking off (`thinking: disabled`), because qwen otherwise returns only a thinking block;
+    - waits at least 120 s;
+    - reports `stop_sequence` when Ollama strips a requested stop sequence but says `end_turn`.
+
+    The router also accepts a bare `{...}` from a local model (qwen sometimes drops the opening `<json>`). Ollama is started only when needed: the first local call that can't connect runs `local_server.ensure_running()`, which starts `ollama serve` for a localhost URL (if installed), retries once, and stops that server when the process exits (`atexit`; its PID goes to `~/.cache/market-atlas/ollama.pid` so `start.sh` can stop it if the app is killed). A server that was already running is used and never stopped. If it can't be started, the tab says why; it never falls back to Claude.
+
+28. **Research runs are isolated and capped.** `build_options` keeps the owner's `~/.claude` out of a run:
+    - The only built-ins are `Agent`, `WebSearch` and `WebFetch`, plus the in-process `market` tools. There's no Bash, Read, Write or Edit.
+    - `setting_sources=[]`, no skills, `strict_mcp_config` and `permission_mode="dontAsk"`.
+    - It has its own `CLAUDE_CONFIG_DIR` and `cwd` under `~/.cache/market-atlas/research`.
+
+    Caps:
+    - 5 subagent runs per question, the last one kept for the fact-checker: a `PreToolUse` hook on `Agent|Task` (`AgentRunCap`) denies a 5th researcher or a 6th run and tells the lead to draft with what it has. A run the CLI rejects before it starts (its 4-at-once limit; no `task_started` for it) is refunded and shows as "not started".
+    - 4 at a time, depth 1.
+    - `max_turns`: 20 for the lead, 12 for each researcher, 8 for the fact-checker.
+    - `max_budget_usd`.
+
+    `run_research` never raises. A failure comes back as `status="error"` with an empty answer. A budget or turn-limit stop keeps the lead's last text and shows a warning.
+
+29. **Research data tools read through the readonly role.** `daily_moves`, `market_context`, `company_headlines` and `query_market_data` all run `execute_safe` on `db_url_readonly`. `company_headlines` is capped at 4 Marketaux requests per question. `query_market_data` reuses the everyday chain (route → template or generated SQL → `validate_sql`); it fetches up to 200 rows and shows the agent 50.
+
+30. **Subagents run in the foreground.** The bundled CLI starts subagents in the background by default, so an `Agent` call would return an "Async agent launched" stub and the report would arrive later as a task notification. The cap hook's allow decision returns `updatedInput` with `run_in_background: false`. The run loop still handles the background case: it skips the stub, settles agents from `TaskStarted` / `TaskNotification` / `TaskUpdated` messages, and sums turns and takes the largest cost across several `ResultMessage`s (`result.segments`). `fact_checked` is set only when a fact-checker run actually finished.
+
+31. **Replay never goes live.** With `replay_dir` set, `run_research` reads the question's cassette and feeds its messages through the same loop. It restores the tool records and the cap counters, and calls neither the SDK, the database nor Marketaux. A missing cassette is `status="error"` with the record command; it never falls back to a live run. A cassette is a transcript, so after changing a prompt, agent, tool or the data, re-record.
+
 ---
 
 ## AI Layer
 
 Claude integration is organized under `src/ai/`:
 
-- `client.py` — `AIClient` wrapping the Anthropic Messages API via `httpx`. Supports prompt caching via `cacheable_system=True` (marks the system block with `cache_control={"type": "ephemeral"}`). Returns `AIResponse` with input/output/cache token counts.
+- `client.py` — `AIClient` wrapping the Anthropic Messages API via `httpx`. Supports prompt caching via `cacheable_system=True` (marks the system block with `cache_control={"type": "ephemeral"}`). Returns `AIResponse` with input/output/cache token counts. With a `base_url` other than Anthropic's it talks to a local Ollama server instead (constraint 27); `label` adds "(local)", and `check_local_model(url, model)` checks the server and the model before use; with the server down but startable it checks the model on disk and starts nothing.
 - `query_templates.py` — registry of **pre-approved parameterized SQL templates** (the Ask AI tab primary path). Each `QueryTemplate` declares a `name`, `description`, `sql` (with psycopg `%(name)s` placeholders for strings/dates and `{name}` placeholders for ints/floats), a typed `ParamSpec` per param (allowlist for sectors / indices, min/max for numerics, regex for symbols), and 1-3 NL examples. `render(template_name, params)` validates every param then returns `(sql, bound_params)`. Module import runs every template through sqlglot to catch authoring bugs at startup.
-- `intent_router.py` — single Claude call that maps a question to either a template name + extracted params, or `null` (no match). The model **never sees the SQL bodies of templates** — only their names, descriptions, and NL examples. Output is JSON wrapped in `<json>...</json>` tags. Accepts `recent_turns` for multi-turn context.
+- `intent_router.py` — single Claude call that maps a question to either a template name + extracted params, or `null` (no match). The model **never sees the SQL bodies of templates** — only their names, descriptions, and NL examples. Output is JSON wrapped in `<json>...</json>` tags. Accepts `recent_turns` for multi-turn context. With `research=True` (local research mode) a hint lets it answer `{"template": null, "research": true}`, which returns `RoutingResearch`.
 - `nl_to_sql.py` — free-form NL→SQL **fallback** generator (used only when the router returns `null`). Holds the system prompt with schema DDL + 11-sector GICS enum + few-shot examples including a CANNOT_ANSWER refusal (sentence-cased, sentence-terminated).
-- `narrate.py` — `summarize(client, question, columns, rows, last_ticker=None, recent_turns=None) -> (answer, tokens, followups)`: a short Haiku call that turns SQL result rows into a 1-2 sentence answer in stock context, plus 2-3 suggested follow-up questions (answerable from price/volume/sector/index data only), returned as `<answer>` / `<followups>` and parsed by `parse_response()`. Cached on `(question, columns, rows-hash, last_ticker, transcript_hash)`. The system prompt also instructs the narrator to optionally append a "See the **Stock Detail** tab for the full chart." pointer when another tab would show meaningfully more.
-- `recap.py` — daily market recap. `compute_facts(conn)` gets each constituent's latest-day return, close and volume vs its 20-day average in one query; `summarize_rows()` turns them into breadth, equal-weighted averages by index and sector, top/bottom 5 and volume spikes; `write_recap()` has Haiku write 2-3 sentences from those facts only; `run()` stores them in `market_recaps`. Called by `src/main.py` after each update.
+- `narrate.py` — `summarize(client, question, columns, rows, last_ticker=None, recent_turns=None) -> (answer, tokens, followups)`: a short Haiku call that turns SQL result rows into a 1-2 sentence answer in stock context, plus 2-3 suggested follow-up questions (answerable from price/volume/sector/index data only), returned as `<answer>` / `<followups>` and parsed by `parse_response()`. Cached on `(question, columns, rows-hash, last_ticker, transcript_hash)`. The system prompt also instructs the narrator to optionally append a "See the **Stock Detail** tab for the full chart." pointer when another tab would show meaningfully more. With `research=True` the follow-ups may be "why" questions (advice is still dropped).
+- `recap.py` — daily market recap. `compute_facts(conn)` gets each constituent's latest-day return, close and volume vs its 20-day average in one query; `summarize_rows()` turns them into breadth, equal-weighted averages by index and sector, top/bottom 5 and volume spikes; `write_recap()` has Haiku write 2-3 sentences from those facts only; `run()` stores them in `market_recaps`. Called by `src/main.py` after each update. `FACTS_AS_OF_SQL` + `as_of_params(day)` give the same facts for a past day (used by the research `market_context` tool); `_FACTS_SQL` itself is unchanged.
+- `eval_router.py` — CLI that sends every template's `nl_examples`, the example chips, held-out paraphrases and (with `--research`) "why" questions through the router, then prints accuracy, format/param errors and latency per group. Local model by default (free); `--claude` uses `anthropic_model` (billed).
 - `suggest_templates.py` — CLI for growing the template registry. Pulls questions from `nl_queries` that no template answered, re-routes them through the current router to drop ones already covered, then has Claude group the rest and draft `QueryTemplate` code into `template_suggestions.md`. Drafts are for review only; nothing is applied automatically.
 - `memory.py` — `ConversationTurn` dataclass + `format_transcript()` and `transcript_hash()` helpers. The Ask AI tab keeps a sliding window of `MAX_TURNS=3` recent turns (each = `{question, top_symbols, summary}`) in `st.session_state.ask_recent_turns`; the transcript is injected into router / nl_to_sql / narrate prompts so referential follow-ups like "their names" resolve when `last_ticker` alone isn't enough.
 - `cache.py` — process-wide LRU+TTL cache (12h TTL, 200 entries each) for two surfaces: (a) the router's decision (`{template, params}` or `miss`) and (b) the AI-SQL generator's output SQL. Keys fold `PROMPT_VERSION` + `model_id` + `last_ticker` + `transcript_hash` + `normalised_question`. Repeat questions skip the API call entirely; cached entries log `input_tokens=0` so audit reports show free queries clearly. The cache holds *only* the LLM's decision — actual SQL still runs against current DB state every time. **Bumping `PROMPT_VERSION` invalidates every stale entry on the next deploy without a manual cache clear** — a one-character change is enough.
@@ -743,6 +839,67 @@ Adding a new template:
 - The `_check_template` self-check at module import will refuse to start if any `{placeholder}` or `%(placeholder)s` is undeclared.
 
 Future AI features will reuse `AIClient` and add their own modules under `src/ai/`.
+
+---
+
+## Local Research Mode
+
+This mode is for the owner's machine only (constraint 25). `app.py::_ask_ai_setup(cfg, db_url_readonly)` returns `(ai_client, research, problem)`:
+- **`local_model` set:** `AIClient(model=local_model, base_url=local_model_url)` runs the router, AI-SQL and narration on Ollama. `check_local_model()` turns "server down" and "model not pulled" into a message for the tab.
+- **`research_agents` on:** given an Anthropic key, the readonly role and an installed SDK, `research` is a `ResearchConfig`. Without the SDK, `problem` says to install `requirements-research.txt`.
+
+**When a question goes to research** (`ask.py`):
+- `looks_like_why(question)` matches;
+- the **Deep research** toggle is on;
+- the "Ask the research team instead" button is clicked; or
+- the router returns `{"template": null, "research": true}`.
+
+Everyday questions don't count toward the question limits when the client is local; research questions always do.
+
+**Agents** (`src/research/agents.py`; the specialists run on Sonnet 5.5 at effort `medium`):
+
+| Agent | Turns | Tools | Job |
+|---|---|---|---|
+| lead (main agent) | 20 | `Agent`, `WebSearch`, `WebFetch`, `market` tools | Get the numbers, brief researchers with exact dates, draft, run the fact-checker once, fix what it flags |
+| `company-researcher` (one per stock) | 12 | WebSearch, WebFetch, `company_headlines` | Earnings, guidance, analyst actions, product/legal news around the dates |
+| `macro-researcher` (0–1) | 12 | WebSearch, WebFetch | Economic data, Fed, yields, oil, sector-wide news |
+| `fact-checker` (1) | 8 | WebFetch, `daily_moves`, `market_context` | Re-open cited pages; check dates and numbers against the data |
+
+The lead model is `research_model` (Sonnet 5.5 by default; Opus 5.5 also works). The lead's answer:
+- gives each reason a confidence level: strong, moderate or weak;
+- says whether the move was market-wide, sector-wide or specific to the stock;
+- describes equal-weighted averages, never as index returns;
+- gives sources as links;
+- never makes buy/sell calls or gives price targets.
+
+An answer whose fact-check didn't finish carries "_Not fact-checked._".
+
+**Data tools** (`src/research/tools.py`, in-process MCP server `market`; handlers run sync code via `asyncio.to_thread`; each call is recorded as a `ToolRecord` for the UI):
+
+| Tool | Source |
+|---|---|
+| `daily_moves(symbol, start, end)` | `DAILY_MOVES_SQL` (shared with `data.py::fetch_daily_moves`); ≤400 calendar days; ranges over 45 days list only the 15 largest moves |
+| `market_context(date, symbol?)` | `recap.FACTS_AS_OF_SQL` + `summarize_rows`: breadth, sector/index equal-weighted averages, the stock's rank, volume vs 20-day average, stored recap |
+| `company_headlines(symbol, date)` | Marketaux, between the previous close and that close (`trading_days.close_time`); needs `marketaux_token` |
+| `query_market_data(question)` | The everyday chain on the Ask AI client |
+
+**Orchestration** (`src/research/orchestrator.py`):
+- `run_research()` streams messages from `claude_agent_sdk.query` and collects a `ResearchResult` with:
+  - the answer and status (`success` / `budget` / `max_turns` / `error`) and the session id;
+  - cost, tokens per model and turns;
+  - the agents with their reports, searches, pages and tool records.
+- `run_research_sync()` wraps it for Streamlit.
+- Follow-ups resume the same session (`ask_research_session`), and **Clear history** drops it.
+- `daily_moves` prints two returns, each naming both closes: one from the close before the start day, one from the start day's own close. (A single "return over these days" once led the lead to pair the wrong start price with the percentage.)
+
+**Recorded runs** (`src/research/cassettes.py`, `src/research/suite.py`):
+- `ResearchConfig.record_dir` saves each live run to `tests/cassettes/research/<slug>.<sha1[:8]>.json`, named from the normalised question. A cassette holds every SDK message with its arrival time, the `ToolRecord`s, the cap counters and a result summary.
+- `ResearchConfig.replay_dir` replays a cassette; `replay_speed` paces it (0 = instant, 1 = as recorded; the dashboard uses 4).
+- Dashboard: the **Use recorded runs** toggle (`ask_use_recordings`, next to Deep research) switches the tab's `ResearchConfig` to replay and lists every cassette's question as a button. Replays skip the question limits and `log_research`, and never set `ask_research_session`. `research_replay` starts it on; with no API key it stays on. `research_record` saves live runs. The caption reads "replay of the <date> run".
+- `ask_research._list_sources` turns bare URLs (the Sources block) into a list, one per line.
+- `suite.py` holds six FAANG + NVDA scenarios (one stock over a week, a single-day stock-specific drop, a surge on a broad up day, a two-stock comparison, a three-stock month, a five-stock question that must hit the cap). Each run is checked: finished, cap held, fact-checked, answer format, confidence labels, linked sources, no advice, team size, and per-scenario cap and scope.
+
+Full data-flow write-up and diagram: [docs/research-mode.md](docs/research-mode.md).
 
 ---
 

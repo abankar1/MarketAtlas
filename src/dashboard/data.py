@@ -24,8 +24,9 @@ import psycopg
 from psycopg_pool import ConnectionPool
 import streamlit as st
 
-from src.db.repositories import fetch_ohlcv
+from src.db.repositories import DAILY_MOVES_SQL, fetch_ohlcv
 from src.marketdata.news_client import NewsClient, build_request_url
+from src.marketdata.trading_days import utc_day_bounds  # noqa: F401  (re-exported)
 
 
 # 12-hour TTL applied uniformly to every cache in this module — long enough to
@@ -65,18 +66,6 @@ def _pool(db_url: str) -> ConnectionPool:
 def connect(db_url: str):
     """Borrow a pooled connection: `with connect(db_url) as conn: ...`."""
     return _pool(db_url).connection()
-
-
-def utc_day_bounds(date_from: dt.date, date_to: dt.date) -> dict[str, dt.datetime]:
-    """
-    {ts_from, ts_to} for `ts >= ts_from AND ts < ts_to`: midnight UTC on
-    date_from up to (not including) midnight UTC after date_to.
-    """
-    utc = dt.timezone.utc
-    return {
-        "ts_from": dt.datetime.combine(date_from, dt.time(), tzinfo=utc),
-        "ts_to": dt.datetime.combine(date_to + dt.timedelta(days=1), dt.time(), tzinfo=utc),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -292,27 +281,9 @@ def fetch_daily_moves(
     close, so split days don't show up as fake moves). Days after
     date_from are exactly the moves that make up the range's return.
     """
-    q = """
-    WITH b AS (
-      SELECT ts, close, adj_close,
-             LAG(adj_close) OVER (ORDER BY ts) AS prev_adj,
-             LAG(ts)        OVER (ORDER BY ts) AS prev_ts
-      FROM public.daily_bars
-      WHERE symbol = %(symbol)s
-        AND ts >= %(ts_from)s - INTERVAL '14 days'
-        AND ts <  %(ts_to)s
-    )
-    SELECT (ts AT TIME ZONE 'UTC')::date      AS date,
-           (prev_ts AT TIME ZONE 'UTC')::date AS prev_date,
-           close::float8                      AS close,
-           ((adj_close - prev_adj) / NULLIF(prev_adj, 0) * 100)::float8 AS change_pct
-    FROM b
-    WHERE ts >= %(ts_from)s + INTERVAL '1 day' AND prev_adj IS NOT NULL
-    ORDER BY ts DESC
-    """
     bounds = utc_day_bounds(date_from, date_to)
     with connect(db_url) as conn:
-        return pd.read_sql(q, conn, params={"symbol": symbol, **bounds})
+        return pd.read_sql(DAILY_MOVES_SQL, conn, params={"symbol": symbol, **bounds})
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
