@@ -1,0 +1,28 @@
+# Two bans on MarketAtlas's access log, each for 6 hours.
+# Install in /etc/fail2ban/jail.d/; the log must exist before the jails start.
+
+# Page and API requests (everything but /static/): a page load makes about 5,
+# so 30 in a minute is a script, not a person.
+[marketatlas-pages]
+enabled = true
+filter = marketatlas-pages
+logpath = /var/log/caddy/marketatlas.access.log
+maxretry = 30
+findtime = 60
+bantime = 21600
+banaction = firewallcmd-rich-rules
+protocol = tcp
+port = http,https
+
+# All requests: a cold first page load is about 200 (Streamlit's scripts,
+# cached after that), so 300 in a minute still allows a reload.
+[marketatlas-flood]
+enabled = true
+filter = marketatlas-flood
+logpath = /var/log/caddy/marketatlas.access.log
+maxretry = 300
+findtime = 60
+bantime = 21600
+banaction = firewallcmd-rich-rules
+protocol = tcp
+port = http,https

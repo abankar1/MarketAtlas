@@ -1,0 +1,48 @@
+# MarketAtlas dashboard: Streamlit on 127.0.0.1:8501, reached only through Caddy.
+# Install as /etc/systemd/system/marketatlas.service (see docs/self-hosting.md).
+[Unit]
+Description=MarketAtlas dashboard (Streamlit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=marketatlas
+Group=marketatlas
+WorkingDirectory=/opt/marketatlas/repo
+EnvironmentFile=/etc/marketatlas/marketatlas.env
+# The research team's CLI keeps its state under $HOME/.cache.
+Environment=HOME=/opt/marketatlas/data
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/marketatlas/venv/bin/streamlit run src/dashboard/app.py \
+    --server.address=127.0.0.1 --server.port=8501 --server.headless=true \
+    --browser.gatherUsageStats=false
+Restart=on-failure
+RestartSec=5
+
+# Resources, sized for a small server shared with other services. CPUQuota
+# caps the app, and the research CLI it starts, at 60% of one core;
+# CPUWeight lets other services win when they compete for it. Past
+# MemoryHigh the kernel reclaims hard; MemoryMax is the ceiling.
+CPUQuota=60%
+CPUWeight=50
+MemoryHigh=1536M
+MemoryMax=2G
+TasksMax=512
+
+# Sandbox: read-only system, writes only to its data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/marketatlas/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

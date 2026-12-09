@@ -1,0 +1,24 @@
+# MarketAtlas, the public dashboard. Streamlit listens on 127.0.0.1:8501 only,
+# so every visitor comes through here. Install as
+# /etc/caddy/sites/marketatlas.caddy; the Caddyfile imports sites/*.caddy.
+marketatlas.fyi {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	log {
+		output file /var/log/caddy/marketatlas.access.log
+	}
+	reverse_proxy 127.0.0.1:8501 {
+		# The Deep research limits count visitors by this header
+		# (client_ip_header in the app's settings). Caddy sets it from the
+		# connection, replacing anything the visitor sent.
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+www.marketatlas.fyi {
+	redir https://marketatlas.fyi{uri} permanent
+}
