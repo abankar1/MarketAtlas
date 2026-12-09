@@ -1,8 +1,8 @@
 # Two bans on MarketAtlas's access log, each for 6 hours.
 # Install in /etc/fail2ban/jail.d/; the log must exist before the jails start.
 
-# Page and API requests (everything but /static/): a page load makes about 5,
-# so 30 in a minute is a script, not a person.
+# Page and API requests (everything but static files and health checks): a
+# page load makes a few, so 30 in a minute is a script, not a person.
 [marketatlas-pages]
 enabled = true
 filter = marketatlas-pages

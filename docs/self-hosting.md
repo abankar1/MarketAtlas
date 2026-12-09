@@ -4,7 +4,7 @@ title: Self-hosting Market Atlas on a Linux server
 description: Run the dashboard on your own server behind Caddy at marketatlas.fyi, with CPU and memory caps, per-visitor Deep research limits, request bans and deploys from the release branch.
 resource: ../deploy
 tags: [market-atlas, deployment, self-hosting, caddy, systemd, fail2ban, deep-research]
-timestamp: 2026-12-09T07:05:00Z
+timestamp: 2026-12-09T07:25:00Z
 status: current
 audience: developers
 ---
@@ -75,7 +75,7 @@ no login shell.
 | Live Deep research at once | 2 | `RESEARCH_MAX_CONCURRENT` |
 | Spend per research question | $1.50 | `RESEARCH_BUDGET_USD` |
 | Everyday Ask AI questions | 20 an hour per session, 300 a day per server | constants in `src/dashboard/ask.py` |
-| Page and API requests (all but `/static/`) | More than 30 in a minute bans the address for 6 hours | fail2ban `marketatlas-pages` |
+| Page and API requests (all but static files and health checks) | More than 30 in a minute bans the address for 6 hours | fail2ban `marketatlas-pages` |
 | All requests | More than 300 in a minute bans the address for 6 hours | fail2ban `marketatlas-flood` |
 
 The research counts are kept in memory ([research_limits.py](../src/dashboard/research_limits.py)).
@@ -166,9 +166,13 @@ with sudo.
    the server, over port 80.
 
 7. **Request bans.** Two jails watch the access log:
-   - `marketatlas-pages` counts page and API requests, leaving out
-     Streamlit's static files. A page load makes about 5 of them, and clicks
-     in the app go over its WebSocket.
+   - `marketatlas-pages` counts page and API requests. It leaves out
+     Streamlit's static files and its health checks
+     (`/_stcore/health`, `/_stcore/host-config`). Every open tab repeats
+     those health checks, about 15 a minute, while the app restarts, so
+     counting them would ban people for having two tabs open during a
+     deploy. A page load makes a few of the rest, and clicks in the app go
+     over its WebSocket.
    - `marketatlas-flood` counts every request. A cold first page load is
      about 200, cached after that.
 
