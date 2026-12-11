@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-09T06:32:00Z
+timestamp: 2026-12-11T20:10:00Z
 audience: developers
 ---
 
@@ -19,7 +19,7 @@ constraint, see [AGENTS.md](../AGENTS.md).
 
 ## Prerequisites
 
-- **Python 3.12+** (Streamlit Cloud runs 3.12; local works on 3.12-3.14)
+- **Python 3.12+** (the server and GitHub Actions run 3.12; local works on 3.12-3.14)
 - **PostgreSQL 14+**
   - Local: e.g. `brew install postgresql@17`
   - Or hosted on [Neon](https://neon.com) (free tier) — see [docs/deployment.md](deployment.md)
@@ -40,8 +40,8 @@ and again whenever those files change. The only manual step is the config.
 
 `src/config/settings.py` reads config from three sources in priority order:
 
-1. **Streamlit secrets** (Streamlit Community Cloud — paste into *Settings → Secrets*; or `.streamlit/secrets.toml` locally — git-ignored)
-2. **Environment variables** (`DB_URL`, `MARKETDATA_TOKEN`, `ANTHROPIC_API_KEY`, …) — used by the GitHub Actions daily-update job
+1. **Streamlit secrets** (`.streamlit/secrets.toml`, git-ignored; template in `.streamlit/secrets.toml.example`)
+2. **Environment variables** (`DB_URL`, `MARKETDATA_TOKEN`, `ANTHROPIC_API_KEY`, …) — used by the GitHub Actions jobs and the server ([self-hosting.md](self-hosting.md))
 3. **`src/config/configuration.json`** — local-dev fallback (git-ignored)
 
 Local-dev setup:
@@ -67,8 +67,8 @@ Edit `src/config/configuration.json`:
 
 > `src/config/configuration.json` is git-ignored and will never be committed.
 >
-> For cloud deployment (Streamlit Cloud + Neon + GitHub Actions
-> daily refresh), follow [docs/deployment.md](deployment.md).
+> For the hosted setup (Neon, GitHub Actions and the server at
+> marketatlas.fyi), follow [docs/deployment.md](deployment.md).
 
 ---
 
@@ -195,14 +195,14 @@ built with the Claude Agent SDK. `./start.sh` installs the extra package
 "research_max_concurrent": 2             // live research runs at once
 ```
 
-The hosted app can turn the research team on too: add `research_agents = true`
-to the Streamlit secrets. The **Deep research** and **Use recorded runs**
-switches then appear at the top of the Ask AI tab for every visitor.
-`research_visitor_limit` caps each visitor's live runs a day,
-`research_daily_limit` caps them across all visitors, and
-`research_max_concurrent` caps how many run at once. On Streamlit Cloud a
-visitor is a browser session. Behind your own proxy, set `client_ip_header`
-(e.g. `"X-Real-IP"`) and a visitor is an IP address; see
+The hosted app can turn the research team on too: set
+`RESEARCH_AGENTS='true'` in the server's settings file. The **Deep research**
+and **Use recorded runs** switches then appear at the top of the Ask AI tab
+for every visitor. `research_visitor_limit` caps each visitor's live runs a
+day, `research_daily_limit` caps them across all visitors, and
+`research_max_concurrent` caps how many run at once. A visitor is an IP
+address when `client_ip_header` names the header a proxy sets (Caddy sets
+`X-Real-IP` on the server), and otherwise a browser session; see
 [self-hosting.md](self-hosting.md).
 
 The research team needs `anthropic_api_key` and `db_url_readonly`.
@@ -353,13 +353,13 @@ shared caches are full, then opens the browser. The warm-up run passes
 
 ### Hosted
 
-A managed deployment stack is documented in [docs/deployment.md](deployment.md):
+The hosted setup is documented in [docs/deployment.md](deployment.md):
 
-- **Streamlit Community Cloud** serves the dashboard from the `release` branch
+- **A Linux server** behind Caddy serves the dashboard at marketatlas.fyi from the `release` branch; see [self-hosting.md](self-hosting.md). The server's files are in `deploy/`.
 - **Neon** (managed Postgres, free tier) holds the data
 - **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, which is 1am PST / 2am PDT, catching up on the days since the last run) so the cloud DB stays current
 
-The dashboard can also run on your own Linux server behind Caddy, at marketatlas.fyi; see [self-hosting.md](self-hosting.md). The server's files are in `deploy/`.
+marketatlas.streamlit.app, where the dashboard used to run, now only redirects to marketatlas.fyi.
 
 Five tabs; all but Ask AI start with a filter row (index + time range; the Heatmap adds a sector filter in front):
 
@@ -508,7 +508,7 @@ Market Atlas/
 │   ├── research-mode.md                # research mode data flow + diagram
 │   ├── architecture/                   # system design diagram (HTML source, PNG, render.py)
 │   ├── user-guide.md                   # Dashboard user guide
-│   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
+│   ├── deployment.md                   # Neon + GHA + server runbook, day-2 operations
 │   ├── self-hosting.md                 # own server behind Caddy: limits, deploy key, timer deploys
 │   └── database-setup.md               # Table + read-only role SQL
 ├── deploy/                             # self-hosting files: systemd, Caddy, fail2ban, deploy.sh
@@ -516,7 +516,7 @@ Market Atlas/
 │   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC = 1am PST / 2am PDT)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
-│   └── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
+│   └── secrets.toml.example            # committed template for .streamlit/secrets.toml
 ├── start.sh                            # starts the dashboard: mode menu, venv, packages, Ollama, warm-up, browser
 ├── requirements-research.txt           # extra package for local research mode
 ├── AGENTS.md                           # AI-agent-facing architecture doc
@@ -541,7 +541,7 @@ Market Atlas/
 - [readme.md](../readme.md): what the app does and how to start it
 - [user-guide.md](user-guide.md): every tab, for people using the dashboard
 - [research-mode.md](research-mode.md): research mode data flow and diagram
-- [deployment.md](deployment.md): Streamlit Cloud, Neon and GitHub Actions
+- [deployment.md](deployment.md): Neon, GitHub Actions, the server and day-2 operations
 - [self-hosting.md](self-hosting.md): your own server behind Caddy
 - [database-setup.md](database-setup.md): table and read-only role SQL
 - [AGENTS.md](../AGENTS.md): module, schema and constraint reference

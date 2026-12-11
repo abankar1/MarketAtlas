@@ -1,4 +1,4 @@
-# Checks the release branch every 5 minutes, like Streamlit Cloud's deploy on push.
+# Checks the release branch every 5 minutes and deploys it when it changes.
 # Install as /etc/systemd/system/marketatlas-deploy.timer, then:
 #   systemctl enable --now marketatlas-deploy.timer
 [Unit]

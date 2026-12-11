@@ -10,8 +10,8 @@ caching, and known behavioral constraints.
 
 **Type:** Streamlit dashboard + Python data pipeline + Anthropic LLM-backed Ask AI tab  
 **Purpose:** Track and visualize price performance of S&P 500, NASDAQ-100, and Dow 30 constituents; answer natural-language questions about historical price/volume.  
-**Stack:** Python 3.12 (cloud) / 3.14 (local), Streamlit, PostgreSQL (hosted on Neon), psycopg3, Plotly, Pandas, Marketstack API, Anthropic API.  
-**Hosting:** Streamlit Community Cloud serves the dashboard from the `release` branch; GitHub Actions runs the daily-update job (cron in `.github/workflows/daily-update.yml`) from `main`. The dashboard can also run on a Linux server behind Caddy at marketatlas.fyi (`deploy/`, [docs/self-hosting.md](docs/self-hosting.md)), which deploys `release` on a timer.  
+**Stack:** Python 3.12 (server, GitHub Actions) / 3.14 (local), Streamlit, PostgreSQL (hosted on Neon), psycopg3, Plotly, Pandas, Marketstack API, Anthropic API.  
+**Hosting:** a Linux server behind Caddy serves the dashboard at marketatlas.fyi (`deploy/`, [docs/self-hosting.md](docs/self-hosting.md)) and deploys the `release` branch on a timer; GitHub Actions runs the daily-update job (cron in `.github/workflows/daily-update.yml`) from `main`. marketatlas.streamlit.app, where the dashboard used to run, only redirects to marketatlas.fyi; the redirect is a one-file Streamlit Community Cloud app kept outside this repo.  
 **Working directory:** repo root (all `python -m` commands run from here)  
 **Local research mode (optional, off by default):** on the owner's machine, everyday Ask AI questions can run on a local Ollama model and "why" questions on a research team built with the Claude Agent SDK. The deployed app can turn on the research team (Deep research) with `research_agents = true` in its settings, capped per visitor (`research_visitor_limit`), per server (`research_daily_limit`) and in how many run at once (`research_max_concurrent`); the local model is never used there. See *Local Research Mode* below.
 
@@ -89,7 +89,7 @@ repo root/
 │   ├── research-mode.md                # research mode data flow, end to end (OKF frontmatter)
 │   ├── architecture/                   # system design diagram: HTML source, 16x9 PNG, render.py
 │   ├── user-guide.md                   # End-user dashboard guide (readme.md is the user-facing intro)
-│   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
+│   ├── deployment.md                   # Neon + GHA + server runbook, day-2 operations
 │   ├── self-hosting.md                 # own server: Caddy, systemd limits, deploy key, timer deploys
 │   └── database-setup.md               # Table + read-only role SQL
 ├── deploy/                             # self-hosting files (docs/self-hosting.md); no secrets
@@ -122,7 +122,7 @@ repo root/
 │   └── weekly-sectors.yml              # GHA cron: Sat 12:00 UTC, fills missing sectors from Wikipedia (no paid API)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
-│   ├── secrets.toml.example            # committed template for Streamlit Cloud secrets UI
+│   ├── secrets.toml.example            # committed template for .streamlit/secrets.toml
 │   └── secrets.toml                    # git-ignored — real secrets if testing locally
 ├── start.sh                            # the one way to start the dashboard locally (asks for a launch mode)
 ├── requirements-research.txt           # + claude-agent-sdk, for local research mode only
@@ -139,14 +139,15 @@ repo root/
 `src/config/settings.py::load_settings()` reads from three sources, **in priority
 order** — the first source with a non-empty `db_url` wins:
 
-1. **`st.secrets`** — Streamlit Community Cloud (entered via the app's
-   *Settings → Secrets* UI; or `.streamlit/secrets.toml` for local Streamlit
-   testing). Keys may be flat or nested under `[market_atlas]`.
+1. **`st.secrets`** — `.streamlit/secrets.toml` (git-ignored; for local
+   Streamlit testing, or a host's secrets UI). Keys may be flat or nested
+   under `[market_atlas]`.
 2. **Environment variables** (uppercase form: `DB_URL`, `MARKETDATA_TOKEN`,
-   `ANTHROPIC_API_KEY`, …) — used by the GitHub Actions daily-update job.
+   `ANTHROPIC_API_KEY`, …) — used by the GitHub Actions jobs and by the
+   server, whose systemd unit loads them from `/etc/marketatlas/marketatlas.env`.
 3. **`src/config/configuration.json`** — local-dev fallback (git-ignored).
 
-The same code therefore runs unchanged on Streamlit Cloud, in GHA, and locally.
+The same code therefore runs unchanged on the server, in GHA, and locally.
 
 **Launch modes.** `start.sh` asks for a mode and exports it as
 `MARKET_ATLAS_MODE`; `load_settings()` then applies `apply_launch_mode()`,
@@ -159,7 +160,7 @@ which overrides only the local-only keys for that run:
 | `local` | off | off | as configured, else `DEFAULT_LOCAL_MODEL` |
 | `standard` | off | off | `""` (as deployed) |
 
-Unset (Streamlit Cloud, GHA) changes nothing; an unknown mode raises.
+Unset (the server, GHA) changes nothing; an unknown mode raises.
 
 ### Required + optional fields
 
@@ -775,7 +776,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
-25. **Research mode is off by default; the local model is local-only.** `local_model` goes only in a local `configuration.json`. `research_agents` can also be set in the Streamlit Cloud secrets, which turns on Deep research for visitors: `claude-agent-sdk` is in `requirements.txt`, but `src.research` is imported only when research mode is on. Live research runs have three limits in `src/dashboard/research_limits.py` (`ResearchLimits`, one per process, in memory; replays don't count): `research_visitor_limit` per visitor per day (default 3), `research_daily_limit` per server per day (default 10) and `research_max_concurrent` at once (default 2). A refused run counts toward none of them, and `finish()` runs in a `finally` so a visitor who leaves mid-run frees the slot. These sit on top of the per-question `research_budget_usd` and the per-session hourly limit. A visitor is the IP in the header named by `client_ip_header` (IPv6 by its /64), else the browser session. Only set `client_ip_header` when visitors can reach the app through the proxy that sets it alone, since otherwise anyone can send the header; the self-hosted app listens on 127.0.0.1 behind Caddy for this reason. Addresses are never stored or logged. With both settings unset, Ask AI behaves as before. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
+25. **Research mode is off by default; the local model is local-only.** `local_model` goes only in a local `configuration.json`. `research_agents` can also be set in the server's settings (`RESEARCH_AGENTS`), which turns on Deep research for visitors: `claude-agent-sdk` is in `requirements.txt`, but `src.research` is imported only when research mode is on. Live research runs have three limits in `src/dashboard/research_limits.py` (`ResearchLimits`, one per process, in memory; replays don't count): `research_visitor_limit` per visitor per day (default 3), `research_daily_limit` per server per day (default 10) and `research_max_concurrent` at once (default 2). A refused run counts toward none of them, and `finish()` runs in a `finally` so a visitor who leaves mid-run frees the slot. These sit on top of the per-question `research_budget_usd` and the per-session hourly limit. A visitor is the IP in the header named by `client_ip_header` (IPv6 by its /64), else the browser session. Only set `client_ip_header` when visitors can reach the app through the proxy that sets it alone, since otherwise anyone can send the header; the self-hosted app listens on 127.0.0.1 behind Caddy for this reason. Addresses are never stored or logged. With both settings unset, Ask AI behaves as before. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
 
 26. **Research hints never touch the cached system prompts.** The router's `RESEARCH_HINT` and narrate's `RESEARCH_FOLLOWUP_HINT` go at the start of the *user* message, so `SYSTEM_PROMPT` stays byte-identical, and no `PROMPT_VERSION` bump is needed. `parse_routing_response(allow_research=True)` is the only way to get `RoutingResearch`; `narrate.parse_response(allow_why=True)` lets "why" follow-ups through but still blocks advice.
 

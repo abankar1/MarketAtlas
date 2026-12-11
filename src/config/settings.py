@@ -1,13 +1,14 @@
 """
 Application settings — loads config from one of three sources, in priority order:
 
-    1. st.secrets               (Streamlit Community Cloud — set via app UI)
-    2. Environment variables    (GitHub Actions — set via repo secrets)
+    1. st.secrets               (.streamlit/secrets.toml — git-ignored)
+    2. Environment variables    (the server's /etc/marketatlas/marketatlas.env;
+                                 GitHub Actions repo secrets)
     3. configuration.json       (local dev — git-ignored, never committed)
 
 The first source that has a non-empty `db_url` wins. This lets the same code
-run locally (JSON file), on Streamlit Cloud (st.secrets), and inside a
-scheduled GHA daily-update job (env vars) without changes.
+run locally (JSON file), on the server and in the scheduled GitHub Actions
+jobs (env vars) without changes.
 
 Config file location (local only):
     src/config/configuration.json           (git-ignored)
@@ -31,14 +32,11 @@ Optional fields:
                         sessions. Set it only when visitors can't reach the
                         app except through that proxy.
 
-Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
-    local_model         Ollama model for the everyday Ask AI steps, e.g.
-                        "qwen3.8:27b". When set, routing, SQL writing and
-                        the one-line answers run locally, with no Claude calls.
-    local_model_url     Ollama server (default "http://localhost:11434")
+Research mode (set locally, or on the server for Deep research; leave unset
+in GitHub Actions):
     research_agents     true turns on research mode: "why" questions go to
-                        a team of Claude agents with web search (needs
-                        requirements-research.txt installed)
+                        a team of Claude agents with web search (uses
+                        claude-agent-sdk, which is in requirements.txt)
     research_model      Claude model for the lead research agent
                         (default "claude-sonnet-5-5")
     research_budget_usd Spend cap per research question (default 1.5)
@@ -48,6 +46,12 @@ Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
                         (default 3); see client_ip_header
     research_max_concurrent  Live research runs at once on this server
                         (default 2)
+
+Local-only fields (leave unset on the server and in GitHub Actions):
+    local_model         Ollama model for the everyday Ask AI steps, e.g.
+                        "qwen3.8:27b". When set, routing, SQL writing and
+                        the one-line answers run locally, with no Claude calls.
+    local_model_url     Ollama server (default "http://localhost:11434")
     research_record     true saves every live research run as a cassette in
                         tests/cassettes/research, so it can be replayed
     research_replay     true answers research questions from those cassettes
@@ -154,9 +158,9 @@ def _load_from_streamlit_secrets() -> dict | None:
     Try to read config from Streamlit's secrets manager. Returns None if
     Streamlit isn't installed, isn't running, or has no secrets configured.
 
-    On Streamlit Community Cloud, secrets are entered via the app's settings
-    UI and surface as `st.secrets["key"]`. We accept both flat keys and a
-    `[market_atlas]` table for namespacing.
+    Streamlit reads `.streamlit/secrets.toml` (or a host's secrets UI) into
+    `st.secrets["key"]`. We accept both flat keys and a `[market_atlas]`
+    table for namespacing.
     """
     try:
         import streamlit as st  # noqa: WPS433  (deferred import — optional source)
@@ -187,8 +191,9 @@ def _load_from_streamlit_secrets() -> dict | None:
 def _load_from_env() -> dict | None:
     """
     Read config from environment variables. Used by the GitHub Actions
-    daily-update job, where secrets are injected as env vars. Returns None
-    if `DB_URL` isn't set — the marker we use to decide that env-based
+    jobs, where secrets are injected as env vars, and by the server, whose
+    systemd unit loads them from /etc/marketatlas/marketatlas.env. Returns
+    None if `DB_URL` isn't set — the marker we use to decide that env-based
     config is intentional.
     """
     if not os.environ.get("DB_URL"):
@@ -207,7 +212,7 @@ def _load_from_file() -> dict:
         raise RuntimeError(
             f"Missing config file: {CONFIG_FILE}\n"
             "Create src/config/configuration.json from configuration.json.example,\n"
-            "or set st.secrets (Streamlit Cloud) / env vars (GitHub Actions) instead."
+            "or use .streamlit/secrets.toml or environment variables (DB_URL, ...) instead."
         )
 
     try:
