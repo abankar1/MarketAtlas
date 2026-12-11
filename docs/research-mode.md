@@ -6,7 +6,7 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-07T21:10:00Z"
+timestamp: "2026-12-09T06:32:00Z"
 ---
 
 # Ask AI research mode: how data flows through the system
@@ -16,8 +16,10 @@ can run on a local model through Ollama. Questions about *why* something
 moved go to a small team of Claude agents with web search. The deployed
 Streamlit Cloud app turns on the research team (the **Deep research**
 switch at the top of the tab) only with `research_agents = true` in its
-secrets; live runs are then capped at `research_daily_limit` a day (default
-10) across all visitors. The local model is never used there.
+secrets; live runs are then capped at `research_visitor_limit` a day per
+visitor (default 3), `research_daily_limit` a day across all visitors
+(default 10) and `research_max_concurrent` at once (default 2). The local
+model is never used there.
 
 ![System design](architecture/research-mode-architecture-16x9.png)
 
@@ -393,7 +395,7 @@ Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashbo
 .venv/bin/python -m src.ai.eval_router --research
 ```
 
-`claude-agent-sdk` is in `requirements.txt` so the hosted app can run the team, but `src.research` is imported only when research mode is on. To turn it on in the hosted app, add `research_agents = true` (and optionally `research_daily_limit`) to the Streamlit secrets; it also needs `anthropic_api_key` and `db_url_readonly` there.
+`claude-agent-sdk` is in `requirements.txt` so the hosted app can run the team, but `src.research` is imported only when research mode is on. To turn it on in the hosted app, add `research_agents = true` (and optionally the limits above) to the Streamlit secrets; it also needs `anthropic_api_key` and `db_url_readonly` there. On your own server the same keys go in the settings file, with `client_ip_header` so each visitor is counted by IP address ([self-hosting.md](self-hosting.md)).
 
 ---
 
@@ -483,6 +485,7 @@ An Opus 5.5 lead costs roughly twice as much per token as a Sonnet lead.
 - [User guide](user-guide.md)
 - [Developer guide](development.md)
 - [Deployment runbook](deployment.md)
+- [Self-hosting on your own server](self-hosting.md)
 - [Database setup, including the read-only role](database-setup.md)
 - [Agent context for the whole codebase](../AGENTS.md)
 - [Readme](../readme.md)

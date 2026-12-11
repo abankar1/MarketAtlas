@@ -124,6 +124,8 @@ def _ask_ai_setup(cfg: dict, db_url_readonly: str):
                 model=(cfg.get("research_model") or "").strip() or "claude-sonnet-5-5",
                 budget_usd=float(cfg.get("research_budget_usd") or 1.5),
                 daily_limit=int(cfg.get("research_daily_limit") or 10),
+                visitor_limit=int(cfg.get("research_visitor_limit") or 3),
+                max_concurrent=int(cfg.get("research_max_concurrent") or 2),
                 marketaux_token=(cfg.get("marketaux_token") or "").strip(),
                 query_client=ai_client,
                 replay_dir=tapes if replay else None,
@@ -685,6 +687,7 @@ def main() -> None:
                     db_url=db_url,
                     research=research,
                     local_issue=problem,
+                    client_ip_header=(cfg.get("client_ip_header") or "").strip(),
                 )
                 continue
 

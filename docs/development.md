@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-07T21:10:00Z
+timestamp: 2026-12-09T06:32:00Z
 audience: developers
 ---
 
@@ -190,13 +190,20 @@ built with the Claude Agent SDK. `./start.sh` installs the extra package
 "research_agents": true,
 "research_model": "claude-sonnet-5-5",   // the lead agent; "claude-opus-5-5" also works
 "research_budget_usd": 1.5,              // hard spending cap per question
-"research_daily_limit": 10               // live research questions per server per day
+"research_daily_limit": 10,              // live research questions per server per day
+"research_visitor_limit": 3,             // live research questions per visitor per day
+"research_max_concurrent": 2             // live research runs at once
 ```
 
 The hosted app can turn the research team on too: add `research_agents = true`
 to the Streamlit secrets. The **Deep research** and **Use recorded runs**
-switches then appear at the top of the Ask AI tab for every visitor, and
-`research_daily_limit` caps live runs across all of them.
+switches then appear at the top of the Ask AI tab for every visitor.
+`research_visitor_limit` caps each visitor's live runs a day,
+`research_daily_limit` caps them across all visitors, and
+`research_max_concurrent` caps how many run at once. On Streamlit Cloud a
+visitor is a browser session. Behind your own proxy, set `client_ip_header`
+(e.g. `"X-Real-IP"`) and a visitor is an IP address; see
+[self-hosting.md](self-hosting.md).
 
 The research team needs `anthropic_api_key` and `db_url_readonly`.
 `marketaux_token` adds a company-headlines tool.
@@ -352,6 +359,8 @@ A managed deployment stack is documented in [docs/deployment.md](deployment.md):
 - **Neon** (managed Postgres, free tier) holds the data
 - **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, which is 1am PST / 2am PDT, catching up on the days since the last run) so the cloud DB stays current
 
+The dashboard can also run on your own Linux server behind Caddy, at marketatlas.fyi; see [self-hosting.md](self-hosting.md). The server's files are in `deploy/`.
+
 Five tabs; all but Ask AI start with a filter row (index + time range; the Heatmap adds a sector filter in front):
 
 - **Heatmap** — a short AI-written recap of the latest trading day (written once by the daily update, stored in `market_recaps`); treemap tiles sized by dollar volume, colored by **percentile rank** of return % within the visible universe (Worst / Median / Best); sector filter; Finviz-style palette; top-5 / bottom-5 movers strip (▲/▼) with price and % / $ change; on phones the tiles show price and % change (no hover on touch screens); sector parents show dollar-volume-weighted return + avg start/end close on hover
@@ -488,6 +497,7 @@ Market Atlas/
 │   │   ├── index_overlap.py            # Index Overlap tab (hidden — see _TABS)
 │   │   ├── ask.py                      # Ask AI tab (router → template OR AI-SQL fallback)
 │   │   ├── ask_research.py             # research answers: progress, sources, trail
+│   │   ├── research_limits.py          # Deep research limits: per visitor, per server, at once
 │   │   └── ask_charts.py               # chart for an Ask AI answer
 │   ├── backfill/
 │   │   └── backfill_10y.py
@@ -499,7 +509,9 @@ Market Atlas/
 │   ├── architecture/                   # system design diagram (HTML source, PNG, render.py)
 │   ├── user-guide.md                   # Dashboard user guide
 │   ├── deployment.md                   # Streamlit Cloud + Neon + GHA runbook
+│   ├── self-hosting.md                 # own server behind Caddy: limits, deploy key, timer deploys
 │   └── database-setup.md               # Table + read-only role SQL
+├── deploy/                             # self-hosting files: systemd, Caddy, fail2ban, deploy.sh
 ├── .github/workflows/
 │   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC = 1am PST / 2am PDT)
 ├── .streamlit/
@@ -530,5 +542,6 @@ Market Atlas/
 - [user-guide.md](user-guide.md): every tab, for people using the dashboard
 - [research-mode.md](research-mode.md): research mode data flow and diagram
 - [deployment.md](deployment.md): Streamlit Cloud, Neon and GitHub Actions
+- [self-hosting.md](self-hosting.md): your own server behind Caddy
 - [database-setup.md](database-setup.md): table and read-only role SQL
 - [AGENTS.md](../AGENTS.md): module, schema and constraint reference

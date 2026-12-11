@@ -25,6 +25,11 @@ Optional fields:
     db_url_readonly     Postgres connection string for the readonly role used
                         by the Ask tab to execute AI-generated SQL
     marketaux_token     Marketaux API key for the per-symbol news feed
+    client_ip_header    Header in which a reverse proxy in front of the app
+                        passes the visitor's IP (e.g. "X-Real-IP"), so the
+                        Deep research limits count visitors, not browser
+                        sessions. Set it only when visitors can't reach the
+                        app except through that proxy.
 
 Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
     local_model         Ollama model for the everyday Ask AI steps, e.g.
@@ -39,6 +44,10 @@ Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
     research_budget_usd Spend cap per research question (default 1.5)
     research_daily_limit  Live research questions per server per day
                         (default 10); replays of recorded runs don't count
+    research_visitor_limit  Live research questions per visitor per day
+                        (default 3); see client_ip_header
+    research_max_concurrent  Live research runs at once on this server
+                        (default 2)
     research_record     true saves every live research run as a cassette in
                         tests/cassettes/research, so it can be replayed
     research_replay     true answers research questions from those cassettes
@@ -48,8 +57,10 @@ Local-only fields (leave unset on Streamlit Cloud and in GitHub Actions):
 Environment variable names (uppercase of each field):
     DB_URL, MARKETDATA_TOKEN, DAYS, API_SLEEP_SECONDS,
     ANTHROPIC_API_KEY, ANTHROPIC_MODEL, DB_URL_READONLY, MARKETAUX_TOKEN,
-    LOCAL_MODEL, LOCAL_MODEL_URL, RESEARCH_AGENTS, RESEARCH_MODEL,
-    RESEARCH_BUDGET_USD, RESEARCH_RECORD, RESEARCH_REPLAY
+    CLIENT_IP_HEADER, LOCAL_MODEL, LOCAL_MODEL_URL, RESEARCH_AGENTS,
+    RESEARCH_MODEL, RESEARCH_BUDGET_USD, RESEARCH_DAILY_LIMIT,
+    RESEARCH_VISITOR_LIMIT, RESEARCH_MAX_CONCURRENT, RESEARCH_RECORD,
+    RESEARCH_REPLAY
 
 Usage:
     from src.config.settings import load_settings
@@ -76,12 +87,15 @@ _FIELDS: tuple[str, ...] = (
     "anthropic_model",
     "db_url_readonly",
     "marketaux_token",
+    "client_ip_header",
     "local_model",
     "local_model_url",
     "research_agents",
     "research_model",
     "research_budget_usd",
     "research_daily_limit",
+    "research_visitor_limit",
+    "research_max_concurrent",
     "research_record",
     "research_replay",
 )
@@ -90,6 +104,8 @@ DEFAULT_LOCAL_MODEL_URL = "http://localhost:11434"
 DEFAULT_RESEARCH_MODEL = "claude-sonnet-5-5"
 DEFAULT_RESEARCH_BUDGET_USD = 1.5
 DEFAULT_RESEARCH_DAILY_LIMIT = 10
+DEFAULT_RESEARCH_VISITOR_LIMIT = 3
+DEFAULT_RESEARCH_MAX_CONCURRENT = 2
 DEFAULT_LOCAL_MODEL = "qwen3.8:27b"
 
 # Launch modes, picked by start.sh and passed in MARKET_ATLAS_MODE. Each one
@@ -113,12 +129,15 @@ class Settings:
     anthropic_model: str = "claude-haiku-4-5"  # Claude model id used by the Ask tab (Haiku — fastest/cheapest tier)
     db_url_readonly: str = ""             # Readonly role for AI-generated SQL
     marketaux_token: str = ""             # News tab headlines
+    client_ip_header: str = ""            # proxy header with the visitor's IP
     local_model: str = ""                 # Ollama model for everyday Ask AI steps
     local_model_url: str = DEFAULT_LOCAL_MODEL_URL
     research_agents: bool = False         # "why" questions → Claude research team
     research_model: str = DEFAULT_RESEARCH_MODEL   # lead research agent
     research_budget_usd: float = DEFAULT_RESEARCH_BUDGET_USD
     research_daily_limit: int = DEFAULT_RESEARCH_DAILY_LIMIT
+    research_visitor_limit: int = DEFAULT_RESEARCH_VISITOR_LIMIT
+    research_max_concurrent: int = DEFAULT_RESEARCH_MAX_CONCURRENT
     research_record: bool = False         # save live research runs as cassettes
     research_replay: bool = False         # answer research from cassettes, no Claude
 
@@ -255,6 +274,7 @@ def load_settings() -> Settings:
             anthropic_model=cfg.get("anthropic_model", "") or "claude-haiku-4-5",
             db_url_readonly=cfg.get("db_url_readonly", "") or "",
             marketaux_token=cfg.get("marketaux_token", "") or "",
+            client_ip_header=(cfg.get("client_ip_header", "") or "").strip(),
             local_model=cfg.get("local_model", "") or "",
             local_model_url=cfg.get("local_model_url", "") or DEFAULT_LOCAL_MODEL_URL,
             research_agents=_as_bool(cfg.get("research_agents", False)),
@@ -264,6 +284,12 @@ def load_settings() -> Settings:
             ),
             research_daily_limit=int(
                 cfg.get("research_daily_limit", "") or DEFAULT_RESEARCH_DAILY_LIMIT
+            ),
+            research_visitor_limit=int(
+                cfg.get("research_visitor_limit", "") or DEFAULT_RESEARCH_VISITOR_LIMIT
+            ),
+            research_max_concurrent=int(
+                cfg.get("research_max_concurrent", "") or DEFAULT_RESEARCH_MAX_CONCURRENT
             ),
             research_record=_as_bool(cfg.get("research_record", False)),
             research_replay=_as_bool(cfg.get("research_replay", False)),

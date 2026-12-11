@@ -1,0 +1,10 @@
+# Deploys the release branch when it has moved; started by marketatlas-deploy.timer.
+# Install as /etc/systemd/system/marketatlas-deploy.service.
+[Unit]
+Description=Deploy MarketAtlas if the release branch moved
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/marketatlas/deploy.sh --if-changed
