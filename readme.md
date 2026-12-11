@@ -3,7 +3,7 @@ type: Guide
 title: Market Atlas
 description: What Market Atlas does, what you can do with it, and how to start it on your own computer.
 tags: [market-atlas, stocks, dashboard, getting-started]
-timestamp: 2026-12-07T21:10:00Z
+timestamp: 2026-12-11T20:10:00Z
 audience: users
 ---
 
@@ -130,8 +130,8 @@ How it all works: [research mode](docs/research-mode.md).
 
 - [Developer guide](docs/development.md): configuration, the data jobs,
   how Ask AI works, command line tools and the project layout.
-- [Deployment](docs/deployment.md): hosting on Streamlit Community Cloud,
-  Neon and GitHub Actions.
+- [Deployment](docs/deployment.md): how the hosted app is set up: Neon,
+  GitHub Actions and the dashboard server.
 - [Self-hosting](docs/self-hosting.md): running the dashboard on your own
   server behind Caddy, with resource and per-visitor limits.
 - [AGENTS.md](AGENTS.md): full reference of every module, table and rule.

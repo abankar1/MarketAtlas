@@ -4,23 +4,23 @@ title: Self-hosting Market Atlas on a Linux server
 description: Run the dashboard on your own server behind Caddy at marketatlas.fyi, with CPU and memory caps, per-visitor Deep research limits, request bans and deploys from the release branch.
 resource: ../deploy
 tags: [market-atlas, deployment, self-hosting, caddy, systemd, fail2ban, deep-research]
-timestamp: 2026-12-09T07:25:00Z
+timestamp: 2026-12-11T20:10:00Z
 status: current
 audience: developers
 ---
 
 # Self-hosting Market Atlas on a Linux server
 
-The dashboard can run on any small Linux server instead of Streamlit
-Community Cloud. On your own server:
+The dashboard runs on a small Linux server at marketatlas.fyi. It used to
+run on Streamlit Community Cloud; on its own server:
 
 - the app never sleeps;
 - it has its own domain;
 - the Deep research limits can count each visitor by IP address, not by
   browser session, which a page reload resets.
 
-The database stays on Neon and the daily data update stays on GitHub
-Actions ([deployment.md](deployment.md)); only the web app moves.
+The database is on Neon and the data updates run on GitHub Actions
+([deployment.md](deployment.md)); only the web app runs here.
 
 ```
 visitor ──https──▶ Caddy :443 ──▶ Streamlit 127.0.0.1:8501 ──▶ Neon Postgres
@@ -134,8 +134,9 @@ with sudo.
 
 4. **Settings.** Copy [marketatlas.env.example](../deploy/marketatlas.env.example)
    to `/etc/marketatlas/marketatlas.env` (root, mode 600) and fill in the
-   values. Leave `RESEARCH_AGENTS='false'` until you're ready to pay for
-   live research.
+   values. The example turns Deep research on (`RESEARCH_AGENTS='true'`)
+   with its limits; set it to `'false'` until you're ready to pay for live
+   research.
 
 5. **Service, deploy script and timer.** Run this step and the next two
    from `/opt/marketatlas/repo`.
@@ -163,7 +164,9 @@ with sudo.
    ```
 
    Caddy gets the Let's Encrypt certificate by itself once DNS points at
-   the server, over port 80.
+   the server and 443 is open (steps 8 and 9). Let's Encrypt checks from
+   several places at once, so a rate limit on port 80 can fail its port-80
+   check; Caddy then gets the certificate over 443.
 
 7. **Request bans.** Two jails watch the access log:
    - `marketatlas-pages` counts page and API requests. It leaves out
@@ -205,8 +208,7 @@ with sudo.
 ## Deploys
 
 The timer runs `deploy.sh --if-changed` every 5 minutes, so pushing to
-`release` deploys within about 5 minutes, as it did on Streamlit Cloud. The
-script:
+`release` deploys within about 5 minutes. The script:
 
 1. fetches `release`;
 2. installs the requirements;
@@ -241,7 +243,7 @@ After editing `/etc/marketatlas/marketatlas.env`, restart the app.
 
 | Symptom | Likely cause |
 |---|---|
-| Browser shows a certificate error | DNS doesn't point here yet, or port 80 is closed. Check `sudo journalctl -u caddy -n 50` |
+| Browser shows a certificate error | DNS doesn't point here yet, or 443 isn't open to everyone in the security list and firewall. Check `sudo journalctl -u caddy -n 50` |
 | Page loads, then "Connection error" | WebSocket blocked between Caddy and the app. Check that the app is running and that nothing besides Caddy fronts it |
 | Every visitor shares one research allowance | DNS is proxied (orange cloud), or `CLIENT_IP_HEADER` isn't set |
 | A visitor is cut off for 6 hours | One of the request bans. Unban with `sudo fail2ban-client set marketatlas-pages unbanip <address>` (or `marketatlas-flood`) |
@@ -250,7 +252,7 @@ After editing `/etc/marketatlas/marketatlas.env`, restart the app.
 
 ## Related
 
-- [deployment.md](deployment.md): Neon, GitHub Actions and Streamlit Cloud
+- [deployment.md](deployment.md): Neon, GitHub Actions and day-2 operations
 - [development.md](development.md): configuration keys and running locally
 - [research-mode.md](research-mode.md): how Deep research works and what it costs
 - [AGENTS.md](../AGENTS.md): module, schema and constraint reference
