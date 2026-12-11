@@ -41,7 +41,7 @@ WIKIPEDIA_URLS: dict[str, str] = {
 
 # Browser-style UA so Wikipedia doesn't 403 us as a generic bot.
 _USER_AGENT = (
-    "MarketAtlas/1.0 (https://github.com/abankar1/MarketAtlas; "
+    "MarketAtlas/1.0 (https://marketatlas.fyi; "
     "constituent-sync) python-requests"
 )
 
