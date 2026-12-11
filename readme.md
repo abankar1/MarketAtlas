@@ -107,7 +107,7 @@ The start modes above switch on two extras for Ask AI:
 
 The hosted app has the research team too: turn on **Deep research** at the
 top of the Ask AI tab and ask a question. Live research is limited to a few
-questions a day across all visitors.
+questions a day for each visitor, and for the whole site.
 
 In recorded mode the Ask AI tab lists the recorded questions as buttons.
 Click one to watch the team's answer play back. The **Use recorded runs**
@@ -132,6 +132,8 @@ How it all works: [research mode](docs/research-mode.md).
   how Ask AI works, command line tools and the project layout.
 - [Deployment](docs/deployment.md): hosting on Streamlit Community Cloud,
   Neon and GitHub Actions.
+- [Self-hosting](docs/self-hosting.md): running the dashboard on your own
+  server behind Caddy, with resource and per-visitor limits.
 - [AGENTS.md](AGENTS.md): full reference of every module, table and rule.
 
 ---

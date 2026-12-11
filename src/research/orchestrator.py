@@ -58,6 +58,8 @@ class ResearchConfig:
     replay_dir: str | None = None       # replay cassettes from here; never call Claude
     replay_speed: float = 0.0           # replay pacing: 1 = as recorded, 4 = 4x, 0 = no pauses
     daily_limit: int = 10               # live research questions per server per day (replays are free)
+    visitor_limit: int = 3              # live research questions per visitor per day
+    max_concurrent: int = 2             # live research runs at once on this server
 
 
 @dataclass

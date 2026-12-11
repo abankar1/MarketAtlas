@@ -57,6 +57,7 @@ from src.dashboard.ask_research import (
     run_with_progress,
 )
 from src.dashboard.data import fetch_index_overlap
+from src.dashboard.research_limits import ResearchLimits, visitor_key
 
 
 # Question limits. The app is public and every question can cost Anthropic
@@ -93,27 +94,21 @@ def _check_limits() -> str | None:
 
 
 # Live research runs cost far more than everyday questions (up to the
-# per-question budget, usually $0.30-1.10), so the server also caps how many
-# start each day. Replays of recorded runs are free and don't count.
-_research_lock = threading.Lock()
-_research_count: dict[str, int] = {}
+# per-question budget, usually $0.30-1.10), so they have their own limits:
+# per visitor and per server each day, and how many run at once
+# (research_limits.py). Replays of recorded runs are free and don't count.
+_research_limits = ResearchLimits()
 
 
-def _check_research_limit(limit: int) -> str | None:
-    """Count one live research run; return a message if today's cap is reached."""
-    today = dt.date.today().isoformat()
-    with _research_lock:
-        if today not in _research_count:
-            _research_count.clear()
-            _research_count[today] = 0
-        if _research_count[today] >= limit:
-            return (
-                f"Deep research has reached today's limit of {limit} questions. "
-                "Please try again tomorrow, or turn off **Deep research** for a "
-                "quick answer from the price data."
-            )
-        _research_count[today] += 1
-    return None
+def _visitor(client_ip_header: str) -> str:
+    """Who to count a research run against: the visitor's IP, else this session."""
+    ip = None
+    if client_ip_header:
+        try:
+            ip = st.context.headers.get(client_ip_header)
+        except Exception:      # no browser request behind this run
+            ip = None
+    return visitor_key(ip, st.session_state.get("_session_id"))
 
 
 # Index dropdown label → membership column in fetch_index_overlap.
@@ -734,13 +729,15 @@ def render_ask_tab(
     *,
     research=None,
     local_issue: str | None = None,
+    client_ip_header: str = "",
 ) -> None:
     """
     Render the Ask tab. Entry point called from app.py.
 
     research: a src.research.orchestrator.ResearchConfig when research mode
-    is on (local setup only), else None. local_issue: what's wrong with the
-    local model server, if anything.
+    is on, else None. local_issue: what's wrong with the local model server,
+    if anything. client_ip_header: the header the reverse proxy puts the
+    visitor's IP in, so research limits count visitors rather than sessions.
     """
 
     # ---- Configuration check ----
@@ -1204,15 +1201,28 @@ def render_ask_tab(
             # A replay is free and calls nothing, so it skips the limits and
             # the question log, and never becomes a session to resume live.
             limit_msg = None if (count_everyday or replaying) else _check_limits()
+            started = False
             if limit_msg is None and not replaying:
-                limit_msg = _check_research_limit(research.daily_limit)
+                limit_msg = _research_limits.start(
+                    _visitor(client_ip_header),
+                    daily_limit=research.daily_limit,
+                    visitor_limit=research.visitor_limit,
+                    max_concurrent=research.max_concurrent,
+                )
+                started = limit_msg is None
             if limit_msg is not None:
                 outcome = {"ok": False, "kind": "limit", "msg": limit_msg}
             else:
-                result = run_with_progress(
-                    trimmed, research, progress,
-                    resume=None if replaying else st.session_state.ask_research_session,
-                )
+                try:
+                    result = run_with_progress(
+                        trimmed, research, progress,
+                        resume=None if replaying else st.session_state.ask_research_session,
+                    )
+                finally:
+                    # Also when the visitor leaves mid-run and Streamlit stops
+                    # the script: the run ends with it.
+                    if started:
+                        _research_limits.finish()
                 if not replaying:
                     log_research(
                         db_url, trimmed, result, st.session_state.get("_session_id"),
