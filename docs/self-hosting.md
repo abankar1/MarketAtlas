@@ -4,7 +4,7 @@ title: Self-hosting Market Atlas on a Linux server
 description: Run the dashboard on your own server behind Caddy at marketatlas.fyi, with CPU and memory caps, per-visitor Deep research limits, request bans and deploys from the release branch.
 resource: ../deploy
 tags: [market-atlas, deployment, self-hosting, caddy, systemd, fail2ban, deep-research]
-timestamp: 2026-12-11T20:10:00Z
+timestamp: 2026-12-12T13:50:00Z
 status: current
 audience: developers
 ---
@@ -30,7 +30,8 @@ visitor ──https──▶ Caddy :443 ──▶ Streamlit 127.0.0.1:8501 ─�
 Streamlit listens on 127.0.0.1 only, so every request comes through Caddy.
 Caddy puts the visitor's address in the `X-Real-IP` header, replacing
 anything the visitor sent, and the app reads it because `CLIENT_IP_HEADER`
-names it.
+names it. The usage log records it once per visit, and the Deep research
+limits count visitors by it.
 
 ## Layout on the server
 
@@ -79,9 +80,9 @@ no login shell.
 | All requests | More than 300 in a minute bans the address for 6 hours | fail2ban `marketatlas-flood` |
 
 The research counts are kept in memory ([research_limits.py](../src/dashboard/research_limits.py)).
-They reset at midnight Pacific time and when the app restarts. IP addresses
-are never stored or logged. An IPv6 address counts by its /64 block. Replays
-of recorded runs are free and skip these limits.
+They reset at midnight Pacific time and when the app restarts, and are never
+saved. An IPv6 address counts by its /64 block. Replays of recorded runs are
+free and skip these limits.
 
 ## One-time setup
 

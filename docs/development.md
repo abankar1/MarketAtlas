@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-11T20:10:00Z
+timestamp: 2026-12-12T13:50:00Z
 audience: developers
 ---
 
@@ -105,7 +105,9 @@ Then in `configuration.json`:
 ```
 
 The `nl_queries` audit table and the `usage_events` lifecycle table are
-auto-created on first use — no manual DDL required.
+auto-created on first use — no manual DDL required. Each session's first
+`usage_events` row also records the visitor's IP (when `client_ip_header`
+is set) and the `?ref=` tag of the link they came in on.
 
 How a question gets answered (hybrid template-first flow):
 

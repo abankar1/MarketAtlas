@@ -76,6 +76,7 @@ repo root/
 │   │   ├── ask.py                      # Ask AI tab — multi-turn router → template OR AI-SQL fallback
 │   │   ├── ask_research.py             # research answers: live progress, logging, data + trail expanders
 │   │   ├── research_limits.py          # Deep research limits: per visitor (IP or session), per server, at once
+│   │   ├── visitors.py                 # visitor's IP (proxy header) + ?ref= link tag: usage log, research limits
 │   │   ├── ask_charts.py               # chart for an Ask AI answer (bar / line / none)
 │   │   └── warmup.py                   # start.sh: one headless run (websocket) before the browser opens
 │   ├── load_sectors.py                 # CLI: apply/check/export gics_sectors.json
@@ -115,6 +116,7 @@ repo root/
 │   ├── test_research_mode_ai.py        # router/narrate research hints, cache-key separation, why detector
 │   ├── test_research_cassettes.py      # record → replay matches, missing cassette fails, suite checks
 │   ├── test_research_limits.py         # per-visitor / server / at-once research limits, visitor key, settings
+│   ├── test_visitors.py                # visitor IP from the proxy header, ?ref= tag read and dropped
 │   ├── test_launch_modes.py            # start.sh modes: MARKET_ATLAS_MODE overrides
 │   └── cassettes/research/             # recorded research runs (*.json) + REPORT.md
 ├── .github/workflows/
@@ -183,7 +185,7 @@ Unset (the server, GHA) changes nothing; an unknown mode raises.
   "research_daily_limit": 10,                   // live research questions per server per day (replays free)
   "research_visitor_limit": 3,                  // live research questions per visitor per day
   "research_max_concurrent": 2,                 // live research runs at once on this server
-  "client_ip_header": "",                       // e.g. "X-Real-IP" behind Caddy: research limits count IPs, not sessions
+  "client_ip_header": "",                       // e.g. "X-Real-IP" behind Caddy: the usage log records IPs, research limits count them
   "research_record": false,                     // true = save each live research run as a cassette
   "research_replay": false                      // true = answer research questions from cassettes (no Claude calls)
 }
@@ -305,7 +307,8 @@ Created on first write by `src/ai/recap.py::ensure_table()`.
 
 ### `public.usage_events`
 Lightweight lifecycle log: one row per session load, one row per tab click.
-Auto-created on first insert by `_ensure_usage_events_table()` in `repositories.py`.
+Auto-created on first insert by `_ensure_usage_events_table()` in `repositories.py`,
+which also adds `ip` and `source` to a table created before them.
 
 | Column     | Type        | Notes                                        |
 |------------|-------------|----------------------------------------------|
@@ -315,6 +318,10 @@ Auto-created on first insert by `_ensure_usage_events_table()` in `repositories.
 | event_type | TEXT        | `'session_load'` or `'tab_change'`           |
 | from_tab   | TEXT        | `NULL` for `session_load`; previous tab for `tab_change` |
 | to_tab     | TEXT        | Initial tab (`session_load`) or destination (`tab_change`) |
+| user_agent | TEXT        | Browser User-Agent, read once per session      |
+| is_mobile  | BOOLEAN     | Coarse phone flag from the User-Agent (iPad counts as desktop) |
+| ip         | INET        | Visitor's address from `client_ip_header`; `session_load` rows only, NULL without the setting |
+| source     | TEXT        | `?ref=` tag of the link the visit came in on (`streamlit.app` for the old address); `session_load` rows only |
 
 Indexed on `ts DESC` and `session_id`. Writes are fire-and-forget via daemon
 threads so a tab click is never blocked on cloud-DB latency. See `log_usage_event`
@@ -409,6 +416,7 @@ The dashboard is split into one entry-point module and several supporting module
 | `day_news.py` | `render_day_headlines(symbol, row, token)` — one day's close-to-close move plus up to 3 Marketaux headlines published between the previous close and that close (4pm New York), sorted by entity match. Worded as "headlines that day", never as a cause. `biggest_move(moves)` picks the default day. Used by Stock Detail and the Heatmap movers; headlines load only on a click |
 | `ask.py` | `render_ask_tab` — multi-turn router → template OR free-form NL→SQL fallback → `validate_sql` → `execute_safe` on the readonly role → 1-line answer, chart (`ask_charts.py`) with the table folded under it, and on the newest answer "Open in Stock Detail" buttons + suggested follow-ups. Question limits: 20 per session per hour, 300 per server per day |
 | `ask_research.py` | Research answers (local research mode): `looks_like_why`, `render_thinking` (live progress lines), `run_with_progress`, `log_research` (`path='research'`), `render_research_entry` (answer, "Numbers and headlines the team used" and "Research trail" expanders, budget/turn-limit warnings) |
+| `visitors.py` | `client_ip` (first address in a proxy header, IPv4 unwrapped from IPv6), `link_source` (the `?ref=` tag), `session_ip` (this session's, only from the configured header) and `take_link_source` (reads the tag, then drops it from the address bar). Used by the `session_load` row and the research limits |
 | `ask_charts.py` | `build_answer_chart(df, hint)` — horizontal bars for rankings (green/red by sign for returns), lines for time series (one per symbol, up to 8), or None when a table says it better |
 
 ### Tab Navigation
@@ -473,7 +481,7 @@ containers); it applies the range once both dates are picked and calls
 | `_custom_range_dialog` | `(min_day, end_max_day, current) -> None` | `@st.dialog` range calendar for **Custom**; writes `range_preset=None` + `custom_range` and reruns. `on_dismiss` puts the dropdown back on the active range |
 | `_on_tab_change` | `(db_url: str = "") -> None` | `st.tabs` on_change; logs `tab_change` to `usage_events` (fire-and-forget) |
 | `_ask_ai_setup` | `(cfg, db_url_readonly) -> (AIClient \| None, ResearchConfig \| None, str \| None)` | Ask AI client (local Ollama model when `local_model` is set, else `anthropic_model`), research config when `research_agents` is on, and any setup problem to show |
-| `main` | `() -> None` | Streamlit entry point. Generates `_session_id` (UUID) once per session. Logs `session_load` (with `to_tab='Heatmap'`) once per session, gated by `_app_load_persisted`. |
+| `main` | `() -> None` | Streamlit entry point. Generates `_session_id` (UUID) once per session. Logs `session_load` (with `to_tab='Heatmap'`, the visitor's IP and the link's `?ref=` tag) once per session, gated by `_app_load_persisted`. |
 
 ### `src/dashboard/data.py`
 
@@ -608,8 +616,8 @@ Static file path: `data/gics_sectors.json` — `{symbol: gics_sector}` flat mapp
 | `fetch_dow30_symbols(conn)` | `WHERE is_active IS NOT FALSE` |
 | `fetch_ohlcv(conn, symbol, date_from, date_to)` | Returns DataFrame: date, open, high, low, close, volume |
 | `log_nl_query(db_url, *, question, generated_sql=None, status, ...)` | Synchronous best-effort INSERT into `nl_queries`. Uses primary `db_url` (the readonly role has no INSERT). Connect timeout 3s. Swallows all exceptions (audit logging must never break the UI). |
-| `log_usage_event(db_url, *, session_id, event_type, from_tab=None, to_tab=None)` | **Fire-and-forget** — spawns a daemon thread to do the DB write so the UI returns in microseconds. The actual blocking write lives in `_log_usage_event_sync`. |
-| `_ensure_usage_events_table(conn)` | Idempotent `CREATE TABLE IF NOT EXISTS usage_events …` + indices. Module-level flag `_USAGE_EVENTS_ENSURED` skips the no-op DDL after first success per Python process. |
+| `log_usage_event(db_url, *, session_id, event_type, from_tab=None, to_tab=None, user_agent=None, is_mobile=None, ip=None, source=None)` | **Fire-and-forget** — spawns a daemon thread to do the DB write so the UI returns in microseconds. The actual blocking write lives in `_log_usage_event_sync`. |
+| `_ensure_usage_events_table(conn)` | Idempotent `CREATE TABLE IF NOT EXISTS usage_events …` + indices, and `ADD COLUMN IF NOT EXISTS` for `ip` / `source`; gives up after a 3s lock wait and tries again on the next event. Module-level flag `_USAGE_EVENTS_ENSURED` skips the no-op DDL after first success per Python process. |
 
 ### `src/marketdata/client.py`
 
@@ -766,7 +774,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 19. **Hide Streamlit's "Ask Google" / "Ask ChatGPT" helper anchors.** Streamlit 1.31+ injects them next to `st.error` / `st.exception` widgets. They surface internal SQL/error text to third-party AI tools. Global CSS in `app.py` hides any anchor with `href*="google.com/search"`, `chatgpt.com/?q="`, or `chat.openai.com/?q="`. The native "Copy" button is preserved.
 
-20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway. The `?warmup=1` run from `start.sh` (`src/dashboard/warmup.py`) is not logged as a `session_load`.
+20. **`log_usage_event` is fire-and-forget.** The DB write happens on a daemon thread so the on_click handler returns in microseconds. Daemon threads die with the process, so an event in flight when the worker exits is lost — acceptable for low-volume lifecycle events. `log_nl_query` stays synchronous because the LLM call dominates that path's latency anyway. The `?warmup=1` run from `start.sh` (`src/dashboard/warmup.py`) is not logged as a `session_load`. The `session_load` row carries the visitor's IP (only when `client_ip_header` is set) and the link's `?ref=` tag (`src/dashboard/visitors.py`); the app then drops the tag from the address bar so a bookmark or shared link doesn't carry it to later visits.
 
 21. **`PROMPT_VERSION` history is the changelog for prompt-affecting edits.** Every time prompts in `nl_to_sql.py`, `narrate.py`, or templates in `query_templates.py` change in a way that affects model output, bump `PROMPT_VERSION` in `cache.py` and add a one-line history entry. This invalidates stale cached entries deterministically — no operator action needed.
 
@@ -776,7 +784,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 24. **Splits are rescaled locally, never refetched.** Bars stored before a split keep old-scale `adj_*` values (Marketstack only adjusts what it serves after the split), so the importer rescales them when a new split bar arrives (`split_adjuster`). Don't fix this by refetching history: the Marketstack plan bills one request per symbol. Only factors ≥1.5× (or ≤1/1.5×) are handled; smaller spin-off factors stay as Marketstack sent them. Raw `open/high/low/close` (used by the Stock Detail candlestick) are never touched. If a split is missed (e.g. Marketstack adds the factor to an already-stored bar), run `python -m src.fix_splits`.
 
-25. **Research mode is off by default; the local model is local-only.** `local_model` goes only in a local `configuration.json`. `research_agents` can also be set in the server's settings (`RESEARCH_AGENTS`), which turns on Deep research for visitors: `claude-agent-sdk` is in `requirements.txt`, but `src.research` is imported only when research mode is on. Live research runs have three limits in `src/dashboard/research_limits.py` (`ResearchLimits`, one per process, in memory; replays don't count): `research_visitor_limit` per visitor per day (default 3), `research_daily_limit` per server per day (default 10) and `research_max_concurrent` at once (default 2). A refused run counts toward none of them, and `finish()` runs in a `finally` so a visitor who leaves mid-run frees the slot. These sit on top of the per-question `research_budget_usd` and the per-session hourly limit. A visitor is the IP in the header named by `client_ip_header` (IPv6 by its /64), else the browser session. Only set `client_ip_header` when visitors can reach the app through the proxy that sets it alone, since otherwise anyone can send the header; the self-hosted app listens on 127.0.0.1 behind Caddy for this reason. Addresses are never stored or logged. With both settings unset, Ask AI behaves as before. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
+25. **Research mode is off by default; the local model is local-only.** `local_model` goes only in a local `configuration.json`. `research_agents` can also be set in the server's settings (`RESEARCH_AGENTS`), which turns on Deep research for visitors: `claude-agent-sdk` is in `requirements.txt`, but `src.research` is imported only when research mode is on. Live research runs have three limits in `src/dashboard/research_limits.py` (`ResearchLimits`, one per process, in memory; replays don't count): `research_visitor_limit` per visitor per day (default 3), `research_daily_limit` per server per day (default 10) and `research_max_concurrent` at once (default 2). A refused run counts toward none of them, and `finish()` runs in a `finally` so a visitor who leaves mid-run frees the slot. These sit on top of the per-question `research_budget_usd` and the per-session hourly limit. A visitor is the IP in the header named by `client_ip_header` (IPv6 by its /64), else the browser session. Only set `client_ip_header` when visitors can reach the app through the proxy that sets it alone, since otherwise anyone can send the header; the self-hosted app listens on 127.0.0.1 behind Caddy for this reason. The research counts are never saved; the usage log keeps each session's address in `usage_events.ip`. With both settings unset, Ask AI behaves as before. `start.sh` sets them per run through `MARKET_ATLAS_MODE` (see *Launch modes* under Configuration); nothing deployed sets that variable.
 
 26. **Research hints never touch the cached system prompts.** The router's `RESEARCH_HINT` and narrate's `RESEARCH_FOLLOWUP_HINT` go at the start of the *user* message, so `SYSTEM_PROMPT` stays byte-identical, and no `PROMPT_VERSION` bump is needed. `parse_routing_response(allow_research=True)` is the only way to get `RoutingResearch`; `narrate.parse_response(allow_why=True)` lets "why" follow-ups through but still blocks advice.
 
