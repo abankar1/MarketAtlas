@@ -4,7 +4,7 @@ title: Deployment runbook
 description: Set up and run the hosted Market Atlas, from the Neon database and the GitHub Actions data jobs to the dashboard server at marketatlas.fyi, plus day-2 operations.
 resource: ../.github/workflows
 tags: [market-atlas, deployment, neon, github-actions, operations]
-timestamp: 2026-12-12T13:50:00Z
+timestamp: 2026-12-12T14:08:00Z
 status: current
 audience: developers
 ---
@@ -164,12 +164,15 @@ its streamlit.app address is free for anyone to claim.
          count(*) AS visits, count(DISTINCT ip) AS addresses
   FROM usage_events
   WHERE event_type = 'session_load' AND ts > now() - interval '7 days'
+    AND user_agent NOT ILIKE '%headless%'
   GROUP BY 1 ORDER BY 2 DESC;
   ```
 
-  The row only appears once a browser runs the page, so most bots don't
-  show up there; every request, bots included, is in Caddy's access log on
-  the server.
+  The row only appears once a browser runs the page, so most bots never get
+  one. Bots that run pages in headless Chrome do, such as the link-preview
+  bot that follows the redirect after each change to it; the `user_agent`
+  line leaves them out. Every request, bots included, is in Caddy's access
+  log on the server.
 - **Cost watch** — Neon usage page (storage and compute-hours), the
   Marketstack dashboard (requests), and Anthropic usage.
 
