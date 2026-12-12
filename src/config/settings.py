@@ -27,9 +27,10 @@ Optional fields:
                         by the Ask tab to execute AI-generated SQL
     marketaux_token     Marketaux API key for the per-symbol news feed
     client_ip_header    Header in which a reverse proxy in front of the app
-                        passes the visitor's IP (e.g. "X-Real-IP"), so the
-                        Deep research limits count visitors, not browser
-                        sessions. Set it only when visitors can't reach the
+                        passes the visitor's IP (e.g. "X-Real-IP"). The
+                        usage log records it once per visit, and the Deep
+                        research limits count visitors by it, not by browser
+                        session. Set it only when visitors can't reach the
                         app except through that proxy.
 
 Research mode (set locally, or on the server for Deep research; leave unset

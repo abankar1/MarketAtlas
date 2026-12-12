@@ -4,7 +4,7 @@ title: Deployment runbook
 description: Set up and run the hosted Market Atlas, from the Neon database and the GitHub Actions data jobs to the dashboard server at marketatlas.fyi, plus day-2 operations.
 resource: ../.github/workflows
 tags: [market-atlas, deployment, neon, github-actions, operations]
-timestamp: 2026-12-11T20:15:00Z
+timestamp: 2026-12-12T13:50:00Z
 status: current
 audience: developers
 ---
@@ -129,9 +129,10 @@ Then smoke test <https://marketatlas.fyi>:
 marketatlas.streamlit.app, where the dashboard ran on Streamlit Community
 Cloud, now only redirects to marketatlas.fyi. The redirect is a separate
 one-file Streamlit app, kept outside this repo. It shows a "moved" line
-with a link and sends the browser on; it has no settings and never touches
-the database or any API. Keep it deployed: once an app is deleted, its
-streamlit.app address is free for anyone to claim.
+with a link and sends the browser on to `marketatlas.fyi/?ref=streamlit.app`,
+so the usage log can tell those visits apart; it has no settings and never
+touches the database or any API. Keep it deployed: once an app is deleted,
+its streamlit.app address is free for anyone to claim.
 
 ---
 
@@ -152,6 +153,23 @@ streamlit.app address is free for anyone to claim.
 - **Watching the server** — the app's status and log, and what the deploy
   timer did; the commands are in
   [self-hosting.md](self-hosting.md#everyday-commands).
+- **Who visits** — each visit's `session_load` row in `usage_events` has the
+  visitor's IP and the `?ref=` tag of the link they came in on
+  (`streamlit.app` for the old address; none for a typed address, a
+  bookmark, a search result or an untagged link). Tag your own links the
+  same way, e.g. `marketatlas.fyi/?ref=linkedin`. Visits by source this week:
+
+  ```sql
+  SELECT coalesce(source, 'no tag') AS source,
+         count(*) AS visits, count(DISTINCT ip) AS addresses
+  FROM usage_events
+  WHERE event_type = 'session_load' AND ts > now() - interval '7 days'
+  GROUP BY 1 ORDER BY 2 DESC;
+  ```
+
+  The row only appears once a browser runs the page, so most bots don't
+  show up there; every request, bots included, is in Caddy's access log on
+  the server.
 - **Cost watch** — Neon usage page (storage and compute-hours), the
   Marketstack dashboard (requests), and Anthropic usage.
 
