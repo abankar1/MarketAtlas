@@ -67,6 +67,7 @@ from src.dashboard.index_overlap import render_index_overlap_tab  # noqa: E402
 from src.dashboard.news import render_news_tab  # noqa: E402
 from src.dashboard.sector_synopsis import render_sector_synopsis_tab  # noqa: E402
 from src.dashboard.stock_detail import render_stock_detail  # noqa: E402
+from src.dashboard.visitors import session_ip, take_link_source  # noqa: E402
 from src.db.repositories import log_usage_event  # noqa: E402
 
 
@@ -596,8 +597,10 @@ def main() -> None:
         )
         st.stop()
 
-    # Persist a 'session_load' usage event once per browser session.
-    # Best-effort: log_usage_event swallows errors and runs on a thread.
+    # Persist a 'session_load' usage event once per browser session, with
+    # the visitor's IP and the ?ref= tag of the link they came in on (the
+    # session's other rows join on session_id). Best-effort: log_usage_event
+    # swallows errors and runs on a thread.
     # start.sh's warm-up run (src/dashboard/warmup.py) isn't a visit.
     if st.query_params.get("warmup"):
         st.session_state["_app_load_persisted"] = True
@@ -610,6 +613,8 @@ def main() -> None:
             to_tab=_TABS[0],
             user_agent=ua,
             is_mobile=is_mobile,
+            ip=session_ip((cfg.get("client_ip_header") or "").strip()),
+            source=take_link_source(),
         )
         st.session_state["_app_load_persisted"] = True
 

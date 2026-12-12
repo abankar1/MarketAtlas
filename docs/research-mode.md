@@ -6,17 +6,17 @@ resource: ../src/research/orchestrator.py
 tags: [ask-ai, research-mode, agents, data-flow, local-only]
 audience: owner
 status: active
-timestamp: "2026-12-09T06:32:00Z"
+timestamp: "2026-12-11T20:10:00Z"
 ---
 
 # Ask AI research mode: how data flows through the system
 
 Research mode extends the Ask AI tab. Locally, everyday data questions
 can run on a local model through Ollama. Questions about *why* something
-moved go to a small team of Claude agents with web search. The deployed
-Streamlit Cloud app turns on the research team (the **Deep research**
-switch at the top of the tab) only with `research_agents = true` in its
-secrets; live runs are then capped at `research_visitor_limit` a day per
+moved go to a small team of Claude agents with web search. The hosted app
+at marketatlas.fyi turns on the research team (the **Deep research**
+switch at the top of the tab) only with `research_agents` on in its
+settings; live runs are then capped at `research_visitor_limit` a day per
 visitor (default 3), `research_daily_limit` a day across all visitors
 (default 10) and `research_max_concurrent` at once (default 2). The local
 model is never used there.
@@ -377,7 +377,7 @@ The unit tests (`tests/test_research_cassettes.py`) need no network. They:
 
 ## 10. Configuration
 
-These keys go only in a local `src/config/configuration.json`; leave them out of Streamlit secrets and GitHub Actions.
+These keys go in a local `src/config/configuration.json` and stay out of GitHub Actions. The server sets `research_agents` and the spending and visitor limits for Deep research (see below); `local_model`, `research_record` and `research_replay` stay local.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -395,7 +395,7 @@ Setup: pull the model once with `ollama pull qwen3.8:27b`, then start the dashbo
 .venv/bin/python -m src.ai.eval_router --research
 ```
 
-`claude-agent-sdk` is in `requirements.txt` so the hosted app can run the team, but `src.research` is imported only when research mode is on. To turn it on in the hosted app, add `research_agents = true` (and optionally the limits above) to the Streamlit secrets; it also needs `anthropic_api_key` and `db_url_readonly` there. On your own server the same keys go in the settings file, with `client_ip_header` so each visitor is counted by IP address ([self-hosting.md](self-hosting.md)).
+`claude-agent-sdk` is in `requirements.txt` so the hosted app can run the team, but `src.research` is imported only when research mode is on. To turn it on in the hosted app, set `RESEARCH_AGENTS='true'` (and optionally the limits) in the server's settings file, which also needs `ANTHROPIC_API_KEY` and `DB_URL_READONLY`. `CLIENT_IP_HEADER` makes the limits count each visitor by IP address ([self-hosting.md](self-hosting.md)).
 
 ---
 

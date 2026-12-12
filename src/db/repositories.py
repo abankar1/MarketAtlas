@@ -316,11 +316,17 @@ _USAGE_EVENTS_ENSURED = False
 
 
 def _ensure_usage_events_table(conn: psycopg.Connection) -> None:
-    """Idempotent: create the usage_events table + indices if missing."""
+    """
+    Idempotent: create the usage_events table + indices if missing, and add
+    the columns a table created before them lacks.
+    """
     global _USAGE_EVENTS_ENSURED
     if _USAGE_EVENTS_ENSURED:
         return
     with conn.cursor() as cur:
+        # Give up rather than wait behind a long transaction on the table
+        # (inserts would queue behind the ALTER); the next event tries again.
+        cur.execute("SET LOCAL lock_timeout = '3s'")
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS usage_events (
@@ -331,9 +337,16 @@ def _ensure_usage_events_table(conn: psycopg.Connection) -> None:
               from_tab    TEXT,
               to_tab      TEXT,
               user_agent  TEXT,
-              is_mobile   BOOLEAN
+              is_mobile   BOOLEAN,
+              ip          INET,
+              source      TEXT
             )
             """
+        )
+        cur.execute(
+            "ALTER TABLE usage_events "
+            "ADD COLUMN IF NOT EXISTS ip INET, "
+            "ADD COLUMN IF NOT EXISTS source TEXT"
         )
         cur.execute(
             "CREATE INDEX IF NOT EXISTS usage_events_ts_idx ON usage_events (ts DESC)"
@@ -354,6 +367,8 @@ def _log_usage_event_sync(
     to_tab: str | None = None,
     user_agent: str | None = None,
     is_mobile: bool | None = None,
+    ip: str | None = None,
+    source: str | None = None,
 ) -> None:
     """The actual blocking DB write — runs inside the daemon thread."""
     try:
@@ -364,12 +379,12 @@ def _log_usage_event_sync(
                     """
                     INSERT INTO usage_events (
                       session_id, event_type, from_tab, to_tab,
-                      user_agent, is_mobile
-                    ) VALUES (%s, %s, %s, %s, %s, %s)
+                      user_agent, is_mobile, ip, source
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         session_id, event_type, from_tab, to_tab,
-                        user_agent, is_mobile,
+                        user_agent, is_mobile, ip, source,
                     ),
                 )
             conn.commit()
@@ -389,6 +404,8 @@ def log_usage_event(
     to_tab: str | None = None,
     user_agent: str | None = None,    # raw User-Agent header
     is_mobile: bool | None = None,    # derived classification
+    ip: str | None = None,            # visitor's address (session_load only)
+    source: str | None = None,        # ?ref= tag of their link (session_load only)
 ) -> None:
     """
     Fire-and-forget logger for usage_events. Returns to the caller in
@@ -404,6 +421,11 @@ def log_usage_event(
     st.context.headers) and threaded through every event so an analyst
     can filter the full event stream by device without joining a
     separate session table.
+
+    ip / source (the visitor's address and the ?ref= tag of the link they
+    came in on, see src/dashboard/visitors.py) go on the session_load row
+    only, so each address is stored once per session; the session's
+    other rows join on session_id.
     """
     import threading
     threading.Thread(
@@ -416,6 +438,8 @@ def log_usage_event(
             "to_tab": to_tab,
             "user_agent": user_agent,
             "is_mobile": is_mobile,
+            "ip": ip,
+            "source": source,
         },
         daemon=True,
     ).start()

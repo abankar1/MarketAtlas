@@ -1,8 +1,25 @@
+---
+type: Guide
+title: Deployment runbook
+description: Set up and run the hosted Market Atlas, from the Neon database and the GitHub Actions data jobs to the dashboard server at marketatlas.fyi, plus day-2 operations.
+resource: ../.github/workflows
+tags: [market-atlas, deployment, neon, github-actions, operations]
+timestamp: 2026-12-12T13:50:00Z
+status: current
+audience: developers
+---
+
 # Deployment runbook
 
-Hosting setup: **Streamlit Community Cloud** (web UI) + **Neon** (Postgres)
-+ **GitHub Actions** (daily price updates). Streamlit Cloud and Neon are
-free; the paid pieces are the Marketstack Basic plan and Anthropic API usage.
+Hosting setup:
+
+- **Neon** (Postgres) holds the data.
+- **GitHub Actions** runs the data updates.
+- **A small Linux server** behind Caddy serves the dashboard at
+  marketatlas.fyi ([self-hosting.md](self-hosting.md)).
+
+Neon's free plan covers the database; the paid pieces are the Marketstack
+Basic plan and Anthropic API usage.
 
 Follow the phases in order for a fresh deployment.
 
@@ -78,44 +95,81 @@ To test it: **Actions → Daily market data update → Run workflow**.
 
 ---
 
-## Phase 4 — Streamlit Community Cloud
+## Phase 4 — Dashboard server
 
-1. Sign in at <https://share.streamlit.io/> with GitHub and create an app:
-   - Repository: `abankar1/MarketAtlas`
-   - Branch: `release`
-   - Main file path: `src/dashboard/app.py`
-   - Python version: **3.12** (matches the workflow)
+Follow the one-time setup in [self-hosting.md](self-hosting.md#one-time-setup).
+It installs the app under `/opt/marketatlas`, runs it with systemd behind
+Caddy, and deploys the `release` branch.
 
-2. **Advanced settings → Secrets**: paste `.streamlit/secrets.toml.example`
-   with real values. At minimum:
-   ```toml
-   db_url = "postgresql://neondb_owner:...@ep-xxxx.REGION.aws.neon.tech/neondb?sslmode=require"
-   db_url_readonly = "postgresql://atlas_reader:...@ep-xxxx.REGION.aws.neon.tech/neondb?sslmode=require"
-   marketdata_token = "..."
-   anthropic_api_key = "sk-ant-..."
-   marketaux_token = "..."
-   ```
-   Keys go at the top level (or all under one `[market_atlas]` table), with
-   straight quotes.
+The server's settings go in `/etc/marketatlas/marketatlas.env`, copied from
+[deploy/marketatlas.env.example](../deploy/marketatlas.env.example). It takes
+the same keys as `configuration.json`, upper-cased, with each value in single
+quotes. At minimum:
 
-3. **Deploy**, then smoke test:
-   - Heatmap loads with the Top 5 movers and the "Prices as of …" line.
-   - Stock Detail draws a chart; News shows headlines.
-   - Ask AI answers "top gainer last week".
+```sh
+DB_URL='postgresql://neondb_owner:...@ep-xxxx.REGION.aws.neon.tech/neondb?sslmode=require'
+DB_URL_READONLY='postgresql://atlas_reader:...@ep-xxxx.REGION.aws.neon.tech/neondb?sslmode=require'
+MARKETDATA_TOKEN='...'
+ANTHROPIC_API_KEY='sk-ant-...'
+MARKETAUX_TOKEN='...'
+CLIENT_IP_HEADER='X-Real-IP'
+```
+
+Use the direct Neon hosts, as in Phase 1. `RESEARCH_AGENTS='true'` turns
+on Deep research; its limits are in [self-hosting.md](self-hosting.md#limits).
+
+Then smoke test <https://marketatlas.fyi>:
+- Heatmap loads with the Top 5 movers and the "Prices as of …" line.
+- Stock Detail draws a chart; News shows headlines.
+- Ask AI answers "top gainer last week".
+- With Deep research on, its switch shows at the top of the Ask AI tab.
+
+### The old address
+
+marketatlas.streamlit.app, where the dashboard ran on Streamlit Community
+Cloud, now only redirects to marketatlas.fyi. The redirect is a separate
+one-file Streamlit app, kept outside this repo. It shows a "moved" line
+with a link and sends the browser on to `marketatlas.fyi/?ref=streamlit.app`,
+so the usage log can tell those visits apart; it has no settings and never
+touches the database or any API. Keep it deployed: once an app is deleted,
+its streamlit.app address is free for anyone to claim.
 
 ---
 
 ## Phase 5 — Day-2 operations
 
-- **Releasing** — work lands on `main` through PRs; the app deploys from
-  `release`, so merge `main` → `release` to ship. Streamlit Cloud rebuilds
-  on every push to `release`.
+- **Releasing** — work lands on `main` through PRs; the server deploys from
+  `release`, so merge `main` → `release` to ship. The server checks
+  `release` every 5 minutes, deploys a new commit, and goes back to the
+  previous one if the new version fails its health check
+  ([self-hosting.md](self-hosting.md#deploys)).
 - **Rotating secrets** — reset passwords in the Neon console (Roles), then
-  update both GitHub Actions and Streamlit Cloud.
+  update the GitHub Actions secrets and `/etc/marketatlas/marketatlas.env`
+  on the server, and restart the app (`sudo systemctl restart marketatlas`).
 - **Watching the daily job** — GitHub → Actions → "Daily market data update".
   Each run logs its Marketstack calls, the requests billed for them (one per
   symbol, ~550 a run) and how many symbols are current. A run fails only if
   the batched update fails.
+- **Watching the server** — the app's status and log, and what the deploy
+  timer did; the commands are in
+  [self-hosting.md](self-hosting.md#everyday-commands).
+- **Who visits** — each visit's `session_load` row in `usage_events` has the
+  visitor's IP and the `?ref=` tag of the link they came in on
+  (`streamlit.app` for the old address; none for a typed address, a
+  bookmark, a search result or an untagged link). Tag your own links the
+  same way, e.g. `marketatlas.fyi/?ref=linkedin`. Visits by source this week:
+
+  ```sql
+  SELECT coalesce(source, 'no tag') AS source,
+         count(*) AS visits, count(DISTINCT ip) AS addresses
+  FROM usage_events
+  WHERE event_type = 'session_load' AND ts > now() - interval '7 days'
+  GROUP BY 1 ORDER BY 2 DESC;
+  ```
+
+  The row only appears once a browser runs the page, so most bots don't
+  show up there; every request, bots included, is in Caddy's access log on
+  the server.
 - **Cost watch** — Neon usage page (storage and compute-hours), the
   Marketstack dashboard (requests), and Anthropic usage.
 
@@ -123,9 +177,13 @@ To test it: **Actions → Daily market data update → Run workflow**.
 
 ## Troubleshooting
 
-**"Missing database configuration" on Streamlit Cloud**
-The secrets TOML didn't parse, so no `db_url` was found. Look for curly
-quotes, duplicate keys, or keys accidentally placed under a section header.
+**"Missing database configuration"**
+The app found no `db_url`. On the server, check that
+`/etc/marketatlas/marketatlas.env` sets `DB_URL` (value in single quotes,
+comments on their own lines), then restart the app. Locally, check
+`src/config/configuration.json`, or `.streamlit/secrets.toml` if you use
+one: straight quotes, no duplicate keys, and keys at the top level or all
+under `[market_atlas]`.
 
 **"unsupported startup parameter in options: statement_timeout"**
 `db_url_readonly` points at the pooled (`-pooler`) host. Use the direct one.
@@ -142,3 +200,16 @@ covers tables created later.
 Marketstack sometimes lists a renamed or newly listed ticker a few days late
 (it returns 422). The daily job retries it every run and picks it up once
 Marketstack has it.
+
+**The site doesn't load, or shows a certificate or connection error**
+See the table in [self-hosting.md](self-hosting.md#troubleshooting).
+
+---
+
+## Related
+
+- [self-hosting.md](self-hosting.md): the dashboard server: setup, limits and deploys
+- [database-setup.md](database-setup.md): table and read-only role SQL
+- [development.md](development.md): configuration keys and running locally
+- [research-mode.md](research-mode.md): how Deep research works and what it costs
+- [AGENTS.md](../AGENTS.md): module, schema and constraint reference

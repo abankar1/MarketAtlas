@@ -58,6 +58,7 @@ from src.dashboard.ask_research import (
 )
 from src.dashboard.data import fetch_index_overlap
 from src.dashboard.research_limits import ResearchLimits, visitor_key
+from src.dashboard.visitors import session_ip
 
 
 # Question limits. The app is public and every question can cost Anthropic
@@ -102,13 +103,7 @@ _research_limits = ResearchLimits()
 
 def _visitor(client_ip_header: str) -> str:
     """Who to count a research run against: the visitor's IP, else this session."""
-    ip = None
-    if client_ip_header:
-        try:
-            ip = st.context.headers.get(client_ip_header)
-        except Exception:      # no browser request behind this run
-            ip = None
-    return visitor_key(ip, st.session_state.get("_session_id"))
+    return visitor_key(session_ip(client_ip_header), st.session_state.get("_session_id"))
 
 
 # Index dropdown label → membership column in fetch_index_overlap.

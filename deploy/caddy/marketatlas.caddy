@@ -12,8 +12,9 @@ marketatlas.fyi {
 		output file /var/log/caddy/marketatlas.access.log
 	}
 	reverse_proxy 127.0.0.1:8501 {
-		# The Deep research limits count visitors by this header
-		# (client_ip_header in the app's settings). Caddy sets it from the
+		# The app reads the visitor's address from this header
+		# (client_ip_header in its settings): the usage log records it and
+		# the Deep research limits count by it. Caddy sets it from the
 		# connection, replacing anything the visitor sent.
 		header_up X-Real-IP {remote_host}
 	}
