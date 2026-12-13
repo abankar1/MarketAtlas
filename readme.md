@@ -3,7 +3,7 @@ type: Guide
 title: Market Atlas
 description: What Market Atlas does, what you can do with it, and how to start it on your own computer.
 tags: [market-atlas, stocks, dashboard, getting-started]
-timestamp: 2026-12-11T20:10:00Z
+timestamp: 2026-12-13T04:30:00Z
 audience: users
 ---
 
@@ -135,6 +135,13 @@ How it all works: [research mode](docs/research-mode.md).
 - [Self-hosting](docs/self-hosting.md): running the dashboard on your own
   server behind Caddy, with resource and per-visitor limits.
 - [AGENTS.md](AGENTS.md): full reference of every module, table and rule.
+
+---
+
+## License
+
+© 2026. All rights reserved. The code is public to read; no license is
+granted to copy, modify or host it.
 
 ---
 
