@@ -120,8 +120,8 @@ repo root/
 │   ├── test_launch_modes.py            # start.sh modes: MARKET_ATLAS_MODE overrides
 │   └── cassettes/research/             # recorded research runs (*.json) + REPORT.md
 ├── .github/workflows/
-│   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:00 UTC
-│   └── weekly-sectors.yml              # GHA cron: Sat 12:00 UTC, fills missing sectors from Wikipedia (no paid API)
+│   ├── daily-update.yml                # GHA cron: market data refresh Tue/Thu/Sat at 09:17 UTC
+│   └── weekly-sectors.yml              # GHA cron: Sat 12:23 UTC, fills missing sectors from Wikipedia (no paid API)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   ├── secrets.toml.example            # committed template for .streamlit/secrets.toml
