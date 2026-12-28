@@ -1,12 +1,12 @@
 name: Weekly sector fill
 
-# Saturdays 12:00 UTC: give any stock that still has no GICS sector (e.g. a
+# Saturdays 12:23 UTC: give any stock that still has no GICS sector (e.g. a
 # new index member) the sector listed in Wikipedia's S&P 500 table. Free: no
 # Marketstack or Anthropic calls, and existing sectors are never changed.
 # `workflow_dispatch` lets you run it from the Actions tab.
 on:
   schedule:
-    - cron: "0 12 * * 6"
+    - cron: "23 12 * * 6"
   workflow_dispatch:
 
 jobs:

@@ -4,7 +4,7 @@ title: Deployment runbook
 description: Set up and run the hosted Market Atlas, from the Neon database and the GitHub Actions data jobs to the dashboard server at marketatlas.fyi, plus day-2 operations.
 resource: ../.github/workflows
 tags: [market-atlas, deployment, neon, github-actions, operations]
-timestamp: 2026-12-12T14:08:00Z
+timestamp: 2026-12-28T08:05:00Z
 status: current
 audience: developers
 ---
@@ -85,7 +85,7 @@ variables → Actions**, add:
 `DB_URL_READONLY` is not needed here — only the dashboard uses it.
 
 `.github/workflows/daily-update.yml` runs from `main` on Tuesday, Thursday and
-Saturday at 09:00 UTC (1am PST / 2am PDT), fetching every day since the last run. Marketstack bills
+Saturday at 09:17 UTC (1:17am PST / 2:17am PDT), fetching every day since the last run. Marketstack bills
 one request per symbol, even when 100 symbols share one call, so a run costs
 about 550 requests (~7,150 a month). That needs the **Basic** plan (10,000 a
 month); a daily schedule (~12,000) would go over it. Manual runs cost the same,

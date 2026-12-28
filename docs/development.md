@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-12T13:50:00Z
+timestamp: 2026-12-28T08:05:00Z
 audience: developers
 ---
 
@@ -359,7 +359,7 @@ The hosted setup is documented in [docs/deployment.md](deployment.md):
 
 - **A Linux server** behind Caddy serves the dashboard at marketatlas.fyi from the `release` branch; see [self-hosting.md](self-hosting.md). The server's files are in `deploy/`.
 - **Neon** (managed Postgres, free tier) holds the data
-- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:00 UTC, which is 1am PST / 2am PDT, catching up on the days since the last run) so the cloud DB stays current
+- **GitHub Actions** (`.github/workflows/daily-update.yml`) runs `python -m src.main` on a cron schedule (Tue/Thu/Sat 09:17 UTC, which is 1:17am PST / 2:17am PDT, catching up on the days since the last run) so the cloud DB stays current
 
 marketatlas.streamlit.app, where the dashboard used to run, now only redirects to marketatlas.fyi.
 
@@ -515,7 +515,7 @@ Market Atlas/
 │   └── database-setup.md               # Table + read-only role SQL
 ├── deploy/                             # self-hosting files: systemd, Caddy, fail2ban, deploy.sh
 ├── .github/workflows/
-│   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:00 UTC = 1am PST / 2am PDT)
+│   └── daily-update.yml                # GHA cron: market data refresh (Tue/Thu/Sat 09:17 UTC = 1:17am PST / 2:17am PDT)
 ├── .streamlit/
 │   ├── config.toml                     # toolbarMode = "minimal"
 │   └── secrets.toml.example            # committed template for .streamlit/secrets.toml
