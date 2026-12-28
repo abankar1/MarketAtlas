@@ -27,12 +27,26 @@ import psycopg
 
 from src.db import repositories
 from src.marketdata.client import MarketDataClient
+from src.marketdata.trading_days import is_market_closed
 from src.services import split_adjuster
 
 
 def _parse_ts(s: str) -> dt.datetime:
     # Example: "2026-01-23T00:00:00+0000"
     return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z")
+
+
+def _is_real_bar(r: dict[str, Any]) -> bool:
+    """
+    False for the filler rows Marketstack can send for days without trading:
+    any row on a day the market was closed, or one with no volume whose
+    prices are all the same. A row that only lacks volume is kept.
+    """
+    if not r.get("date") or is_market_closed(_parse_ts(r["date"]).date()):
+        return False
+    o = r.get("open")
+    flat = o is not None and o == r.get("high") == r.get("low") == r.get("close")
+    return bool(r.get("volume")) or not flat
 
 
 class DailyBarImporter:
@@ -44,7 +58,7 @@ class DailyBarImporter:
         elapsed since the latest stored bar and request only that many days (plus a small buffer).
       - If no bars exist yet for the symbol, fall back to the provided `days` (default 1000).
 
-    Note: Marketstack returns trading days only. We use calendar-day delta + buffer to avoid gaps.
+    Note: Marketstack can return filler rows for market holidays; `_store` drops them. We use calendar-day delta + buffer to avoid gaps.
     Upserts ensure re-fetching overlap days is safe.
     """
 
@@ -148,11 +162,12 @@ class DailyBarImporter:
         self, symbol: str, candles: list[dict[str, Any]], *, commit: bool = True
     ) -> int:
         """Upsert asset metadata + bars for one symbol. Returns rows written."""
+        candles = [r for r in candles if _is_real_bar(r)]
         if not candles:
             return 0
 
         # Determine newest timestamp robustly (don't assume ordering).
-        newest_ts = max(_parse_ts(r["date"]) for r in candles if r.get("date"))
+        newest_ts = max(_parse_ts(r["date"]) for r in candles)
 
         # assets row (metadata)
         repositories.upsert_asset(
@@ -172,8 +187,6 @@ class DailyBarImporter:
         # daily bars rows
         bars: list[dict[str, Any]] = []
         for r in candles:
-            if not r.get("date"):
-                continue
             bars.append(
                 {
                     "symbol": symbol,
