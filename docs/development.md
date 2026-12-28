@@ -4,7 +4,7 @@ title: Market Atlas developer guide
 description: Configuration, database setup, the data jobs, how Ask AI and local research mode work, the command line tools and the project layout.
 resource: ../src
 tags: [market-atlas, development, configuration, data-pipeline, ask-ai, research-mode]
-timestamp: 2026-12-28T08:05:00Z
+timestamp: 2026-12-28T08:09:00Z
 audience: developers
 ---
 
@@ -475,7 +475,7 @@ Market Atlas/
 │   ├── marketdata/
 │   │   ├── client.py                   # Marketstack API client (OHLCV)
 │   │   ├── news_client.py              # Marketaux API client (news + sentiment)
-│   │   └── trading_days.py             # market close times, biggest move, UTC day bounds
+│   │   └── trading_days.py             # market close times and holidays, biggest move, UTC day bounds
 │   ├── research/                       # local research mode (needs requirements-research.txt)
 │   │   ├── tools.py                    # read-only data tools for the agents
 │   │   ├── agents.py                   # lead prompt + company / macro / fact-checker agents

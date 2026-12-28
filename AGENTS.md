@@ -54,7 +54,7 @@ repo root/
 │   ├── marketdata/
 │   │   ├── client.py                   # Marketstack REST client
 │   │   ├── news_client.py              # Marketaux client (headlines + sentiment)
-│   │   └── trading_days.py             # close_time (4pm New York), biggest_move, utc_day_bounds
+│   │   └── trading_days.py             # close_time (4pm New York), market holidays, biggest_move, utc_day_bounds
 │   ├── services/
 │   │   ├── constituent_sync.py         # live sync from Wikipedia constituent tables
 │   │   ├── daily_bar_importer.py       # incremental OHLCV importer
@@ -742,7 +742,7 @@ Fragment parameters are passed by the full-page render and are frozen for the li
 
 3. **`is_active IS NOT FALSE` vs `= TRUE`.** All active-constituent filters use `IS NOT FALSE` to handle legacy NULL rows predating the `is_active` column. Do not change to `= TRUE`.
 
-4. **Bar upsert is conditional.** `upsert_daily_bars` only writes when at least one OHLCV field has changed (`IS DISTINCT FROM`). This avoids unnecessary write amplification on re-runs.
+4. **Bar upsert is conditional.** `upsert_daily_bars` only writes when at least one OHLCV field has changed (`IS DISTINCT FROM`). This avoids unnecessary write amplification on re-runs. The importer first drops filler rows (`_is_real_bar`): Marketstack can send rows for market holidays with the previous close and no volume, and storing them makes the holiday the latest day and empties the heatmap.
 
 5. **`gics_sector` is preserved on asset upsert.** `COALESCE(EXCLUDED.gics_sector, public.assets.gics_sector)` ensures that fetching new price data never clears a previously classified sector.
 
